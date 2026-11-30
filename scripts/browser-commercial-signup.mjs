@@ -93,8 +93,32 @@ try {
   }, html);
   assert.ok(link, "Signup email contains a verification link");
   assert.equal(new URL(link).origin, supabase);
-  await owner.goto(link);
-  await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey);
+  const authRedirects = [];
+  const traceRedirect = response => {
+    if (!response.request().isNavigationRequest()) return;
+    const url = new URL(response.url());
+    authRedirects.push({
+      path: url.pathname,
+      status: response.status(),
+      hasCode: url.searchParams.has("code"),
+      callbackError: url.searchParams.get("error") === "auth_callback",
+      hasPlan: url.searchParams.has("plan"),
+    });
+  };
+  const verifierCount = (await owner.context().cookies()).filter(cookie => cookie.name.endsWith("-code-verifier")).length;
+  owner.on("response", traceRedirect);
+  try {
+    await owner.goto(link, { waitUntil: "domcontentloaded" });
+    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
+      waitUntil: "domcontentloaded", timeout: 10_000,
+    });
+  } catch {
+    throw new Error(`E-mail verification did not reach onboarding: ${JSON.stringify({
+      verifierCount, finalPath: new URL(owner.url()).pathname, redirects: authRedirects,
+    })}`);
+  } finally {
+    owner.off("response", traceRedirect);
+  }
   checks.emailConfirmed = true;
 
   await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
