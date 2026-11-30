@@ -11,7 +11,7 @@ export async function GET(request: NextRequest) {
     const destination = new URL(next, url.origin);
     const response = destination.pathname === "/onboarding"
       ? onboardingResponse(destination)
-      : NextResponse.redirect(destination);
+      : relativeRedirect(next);
     const supabase = createServerClient(
       process.env.NEXT_PUBLIC_SUPABASE_URL!,
       process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
@@ -31,7 +31,11 @@ export async function GET(request: NextRequest) {
     if (!error) return response;
   }
 
-  return NextResponse.redirect(new URL("/login?error=auth_callback", url.origin));
+  return relativeRedirect("/login?error=auth_callback");
+}
+
+function relativeRedirect(destination: string) {
+  return new NextResponse(null, { status: 307, headers: { location: destination } });
 }
 
 function onboardingResponse(destination: URL) {
