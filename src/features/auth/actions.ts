@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { safeInternalPath } from "@/lib/auth/safe-return-path";
+import { readSignupAttribution, withSignupAttribution, type SignupAttribution } from "@/lib/auth/signup-attribution";
 import { normalizeAppUrl } from "@/lib/app-url";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -30,13 +31,13 @@ function loginErrorPath(error: string, returnPath: string | null, entry: string 
   return `/login?error=${error}${next}`;
 }
 
-function signupPath(error: string | null, returnPath: string | null, plan?: string | null) {
+function signupPath(error: string | null, returnPath: string | null, plan: string | null, attribution: SignupAttribution) {
   const params = new URLSearchParams();
   if (error) params.set("error", error);
   if (returnPath) params.set("next", returnPath);
   if (plan) params.set("plan", plan);
   const query = params.toString();
-  return `/cadastro${query ? `?${query}` : ""}`;
+  return withSignupAttribution(`/cadastro${query ? `?${query}` : ""}`, attribution);
 }
 
 async function loginGuardKey(email: string) {
@@ -72,27 +73,31 @@ export async function signInAction(formData: FormData) {
 
 export async function signUpAction(formData: FormData) {
   const parsed = getCredentials(formData);
+  const attribution = readSignupAttribution(formData);
   const requestedPlan = typeof formData.get("plan") === "string" ? String(formData.get("plan")) : "";
   const plan = (PUBLIC_PLAN_KEYS as readonly string[]).includes(requestedPlan) ? requestedPlan : null;
   const requestedNext = typeof formData.get("next") === "string" ? String(formData.get("next")) : null;
   const fallback = plan ? `/onboarding?plan=${plan}` : "/onboarding";
   const returnPath = safeInternalPath(requestedNext, fallback) ?? fallback;
-  if (!parsed.success || !plan) redirect(signupPath("invalid_input", returnPath, plan));
+  if (!parsed.success || !plan) redirect(signupPath("invalid_input", returnPath, plan, attribution));
 
   const supabase = await createClient();
   const { data, error } = await supabase.auth.signUp({
     ...parsed.data,
     options: {
       emailRedirectTo: `${getAppUrl()}/auth/callback?next=${encodeURIComponent(returnPath)}`,
-      data: { selected_plan_key: plan },
+      data: {
+        selected_plan_key: plan,
+        ...(attribution.utm_source ? { signup_attribution: attribution } : {}),
+      },
     },
   });
 
   const duplicate = Boolean(data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0);
   if (duplicate || error?.message?.toLowerCase().includes("already registered") || error?.message?.toLowerCase().includes("already been registered")) {
-    redirect(signupPath("email_exists", returnPath, plan));
+    redirect(signupPath("email_exists", returnPath, plan, attribution));
   }
-  if (error) redirect(signupPath("signup_failed", returnPath, plan));
+  if (error) redirect(signupPath("signup_failed", returnPath, plan, attribution));
 
   if (data.session) redirect(returnPath);
   redirect(`/login?status=check_email&next=${encodeURIComponent(returnPath)}`);

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution } from "@/lib/auth/signup-attribution";
 import {
   CommercialCta,
   MarketingCards,
@@ -25,22 +26,25 @@ const badges: Record<string, string> = {
   management: "Gestão completa",
 };
 
-export default async function PlanosPage() {
-  const [plans, trialDays, modules] = await Promise.all([
+export default async function PlanosPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+  const [plans, trialDays, modules, params] = await Promise.all([
     CommercialCatalogService.listPublicPlans(),
     CommercialCatalogService.getTrialDays(),
     CommercialCatalogService.listCommercialModules(),
+    searchParams,
   ]);
+  const attribution = readSignupAttribution(params);
+  const signupHref = withSignupAttribution("/cadastro", attribution);
 
   return (
-    <MarketingShell>
+    <MarketingShell signupHref={signupHref}>
       <MarketingHero
         eyebrow="Planos e preços"
         title={<>Escolha seu plano. <span style={{ color: "var(--brand-primary)" }}>Teste por {trialDays} dias grátis.</span></>}
         description="Comece sem pagar. Depois do período de teste, confirme a assinatura para continuar usando o PedeAqui."
       >
         <div className={styles.heroActions}>
-          <Link href="/cadastro" className={styles.primaryButton}>Começar teste grátis</Link>
+          <Link href={signupHref} className={styles.primaryButton}>Começar teste grátis</Link>
           <Link href="/login" className={styles.secondaryButton}>Já tenho uma conta</Link>
         </div>
       </MarketingHero>
@@ -63,7 +67,7 @@ export default async function PlanosPage() {
                 {plan.features.slice(0, 6).map((feature) => <li key={feature}>{feature}</li>)}
               </ul>
               <div className={styles.planCta}>
-                <Link href={`/cadastro?plan=${plan.key}`} className={plan.featured ? styles.primaryButton : styles.secondaryButton}>Começar {trialDays} dias grátis</Link>
+                <Link href={withSignupAttribution(`/cadastro?plan=${plan.key}`, attribution)} className={plan.featured ? styles.primaryButton : styles.secondaryButton}>Começar {trialDays} dias grátis</Link>
               </div>
             </article>
           ))}
@@ -96,7 +100,7 @@ export default async function PlanosPage() {
         ]} />
       </MarketingSection>
 
-      <CommercialCta title="Pronto para testar o PedeAqui?" description={`Escolha um dos três planos e use por ${trialDays} dias grátis antes do primeiro pagamento.`} />
+      <CommercialCta title="Pronto para testar o PedeAqui?" description={`Escolha um dos três planos e use por ${trialDays} dias grátis antes do primeiro pagamento.`} signupHref={signupHref} />
     </MarketingShell>
   );
 }
