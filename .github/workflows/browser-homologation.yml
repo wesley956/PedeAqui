@@ -7,6 +7,7 @@ on:
       - "src/**"
       - "tests/**"
       - "scripts/browser-homologation.mjs"
+      - "scripts/browser-commercial-signup.mjs"
       - "scripts/browser-order-print-reliability.mjs"
       - "scripts/browser-event-store-closure.mjs"
       - "scripts/prepare-browser-supabase.sh"
@@ -100,6 +101,9 @@ jobs:
 
       - name: Run public browser homologation
         run: node scripts/browser-homologation.mjs
+
+      - name: Validate commercial signup and first order on disposable services
+        run: node scripts/browser-commercial-signup.mjs
 
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs

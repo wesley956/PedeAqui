@@ -10,8 +10,32 @@ readonly fixture_root="$RUNNER_TEMP/pedeaqui-browser-supabase"
 readonly fixture_db='postgresql://postgres:postgres@127.0.0.1:54322/postgres'
 mkdir -p "$fixture_root"
 supabase init --workdir "$fixture_root"
+python3 - "$fixture_root/supabase/config.toml" <<'PY'
+import pathlib, re, sys, tomllib
+config = pathlib.Path(sys.argv[1])
+contents = config.read_text()
+settings = {
+    "auth": {
+        "site_url": '"http://127.0.0.1:3000"',
+        "additional_redirect_urls": '["http://127.0.0.1:3000/**"]',
+    },
+    "auth.email": {"enable_confirmations": "true"},
+}
+for section, values in settings.items():
+    # A setting can contain brackets, so delimit sections by a header at line start.
+    pattern = rf"(?ms)^(\[{re.escape(section)}\]\n)(.*?)(?=^\[|\Z)"
+    match = re.search(pattern, contents)
+    assert match, section
+    body = match[2]
+    for key, value in values.items():
+        body, changed = re.subn(rf"(?m)^{key}\s*=.*$", f"{key} = {value}", body)
+        assert changed == 1, key
+    contents = contents[:match.start(2)] + body + contents[match.end(2):]
+tomllib.loads(contents)
+config.write_text(contents)
+PY
 # Keep generated local credentials out of build logs/artifacts.
-if ! supabase start --workdir "$fixture_root" -x studio,imgproxy,mailpit,edge-runtime,logflare,vector,supavisor > "$fixture_root/start.log" 2>&1; then
+if ! supabase start --workdir "$fixture_root" -x studio,imgproxy,edge-runtime,logflare,vector,supavisor > "$fixture_root/start.log" 2>&1; then
   echo 'Disposable Supabase did not start; no hosted fallback is permitted.' >&2; exit 1;
 fi
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -c 'create extension if not exists pg_cron with schema extensions' >/dev/null
