@@ -63,12 +63,14 @@ async function preparePickup(store) {
   }, { onConflict: "store_id,method" }));
 }
 
+function allowFixtureRequest(route) {
+  const { origin } = new URL(route.request().url());
+  return [app, supabase].includes(origin) ? route.continue() : route.abort();
+}
+
 async function pageFor(browser) {
   const context = await browser.newContext({ ...devices["Pixel 7"], serviceWorkers: "block" });
-  await context.route("**/*", route => {
-    const { origin } = new URL(route.request().url());
-    return [app, supabase].includes(origin) ? route.continue() : route.abort();
-  });
+  await context.route("**/*", allowFixtureRequest);
   return context.newPage();
 }
 
@@ -93,7 +95,11 @@ try {
     return [...document.querySelectorAll("a[href]")].map(item => item.href).find(href => href.includes("/auth/v1/verify"));
   }, html);
   assert.ok(link, "Signup email contains a verification link");
-  assert.equal(new URL(link).origin, supabase);
+  const verificationUrl = new URL(link);
+  assert.equal(verificationUrl.origin, supabase);
+  const callbackUrl = new URL(verificationUrl.searchParams.get("redirect_to"));
+  assert.equal(callbackUrl.origin, app);
+  assert.equal(callbackUrl.pathname, "/auth/callback");
   const authRedirects = [];
   const sessionHeaderChecks = [];
   const onboardingHeaderChecks = [];
@@ -120,6 +126,7 @@ try {
   const verifierCount = (await owner.context().cookies()).filter(cookie => cookie.name.endsWith("-code-verifier")).length;
   owner.on("response", traceRedirect);
   try {
+    await owner.context().unroute("**/*", allowFixtureRequest);
     await owner.goto(link, { waitUntil: "domcontentloaded" });
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
@@ -144,6 +151,7 @@ try {
     assert.ok(claims.data?.claims?.sub && user.data?.user?.email_confirmed_at, "E-mail verification must establish a valid session");
   } finally {
     owner.off("response", traceRedirect);
+    await owner.context().route("**/*", allowFixtureRequest);
   }
   checks.emailConfirmed = true;
   if (!checks.authRedirectSucceeded) {
@@ -159,6 +167,7 @@ try {
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
+  await owner.getByRole("heading", { name: "Confira antes de criar" }).waitFor();
   await owner.getByRole("button", { name: "Criar e começar teste" }).click();
   await owner.waitForURL(url => url.pathname === "/dashboard");
 
