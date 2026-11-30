@@ -41,8 +41,17 @@ describe("auth callback redirect cookies", () => {
     mocks.createServerClient.mockReturnValue({
       auth: { exchangeCodeForSession: async () => ({ error: new Error("failed") }) },
     });
-    const response = await GET(new NextRequest("https://example.com/auth/callback?code=invalid"));
-    expect(response.headers.get("location")).toBe("https://example.com/login?error=auth_callback");
+    const response = await GET(new NextRequest("https://0.0.0.0:3000/auth/callback?code=invalid"));
+    expect(response.headers.get("location")).toBe("/login?error=auth_callback");
     expect(response.cookies.getAll()).toEqual([]);
+  });
+
+  it("keeps valid password recovery on the browser's public origin", async () => {
+    mocks.createServerClient.mockReturnValue({
+      auth: { exchangeCodeForSession: async () => ({ error: null }) },
+    });
+    const response = await GET(new NextRequest("https://0.0.0.0:3000/auth/callback?code=fixture&next=%2Fnova-senha"));
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("/nova-senha");
   });
 });
