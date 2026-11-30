@@ -14,6 +14,15 @@ describe("PDV finalization observability #1351", () => {
     expect(flow).toContain('reportFinalization("failure", "no_payment_methods"');
   });
 
+  it("keeps the event sale window guard and refreshes event inventory after success", () => {
+    const start = pdv.indexOf("async function finalizeSale(");
+    const serverCall = pdv.indexOf("await createPdvSaleAction(", start);
+    const validation = pdv.slice(start, serverCall);
+    expect(validation).toContain("Date.now() >= Date.parse(saleEvent.endsAt)");
+    expect(validation).toContain('reportFinalization("failure", "event_outside_sales_window"');
+    expect(pdv.slice(serverCall)).toMatch(/reportFinalization\("success", "created_or_replayed", startedAt\);\s*onSaleCompleted\?\.\(\)/);
+  });
+
   it("records server rejection, success, and uncertain response separately", () => {
     expect(pdv).toContain('reportFinalization("failure", "server_rejected"');
     expect(pdv).toContain('reportFinalization("success", "created_or_replayed"');
