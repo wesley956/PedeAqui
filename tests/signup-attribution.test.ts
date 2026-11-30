@@ -1,5 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { signUpAction } from "@/features/auth/actions";
 import { readSignupAttribution, withSignupAttribution } from "@/lib/auth/signup-attribution";
+
+const signUp = vi.hoisted(() => vi.fn());
+vi.mock("next/navigation", () => ({
+  redirect: (destination: string) => { throw new Error(destination); },
+}));
+vi.mock("@/lib/supabase/server", () => ({
+  createClient: async () => ({ auth: { signUp } }),
+}));
 
 describe("signup campaign attribution", () => {
   it("preserves the campaign and selected plan through signup links", () => {
@@ -24,5 +33,28 @@ describe("signup campaign attribution", () => {
     expect(withSignupAttribution("/cadastro", missingSource)).toBe("/cadastro");
     expect(readSignupAttribution({ utm_source: "instagram", utm_campaign: "a".repeat(65) }))
       .toEqual({ utm_source: "instagram" });
+  });
+
+  it("passes the sanitized campaign to Auth and preserves it on a signup error", async () => {
+    signUp.mockResolvedValueOnce({ data: { user: null, session: null }, error: { message: "unavailable" } });
+    const form = new FormData();
+    form.set("email", "owner@example.com");
+    form.set("password", "fixture-password");
+    form.set("plan", "essential");
+    form.set("utm_source", "instagram");
+    form.set("utm_medium", "paid_social");
+    form.set("utm_campaign", "early-pilot");
+
+    await expect(signUpAction(form)).rejects.toThrow(
+      /\/cadastro\?error=signup_failed.*utm_source=instagram.*utm_campaign=early-pilot/,
+    );
+    expect(signUp).toHaveBeenCalledWith(expect.objectContaining({
+      options: expect.objectContaining({
+        data: {
+          selected_plan_key: "essential",
+          signup_attribution: { utm_source: "instagram", utm_medium: "paid_social", utm_campaign: "early-pilot" },
+        },
+      }),
+    }));
   });
 });
