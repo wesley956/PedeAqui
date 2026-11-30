@@ -15,6 +15,7 @@ on:
       - "supabase/migrations/20260915155500_int11_order_creation_channel.sql"
       - "supabase/migrations/20261111224213_public_item_notes_setting.sql"
       - "supabase/tests/browser_public_fixture.sql"
+      - "supabase/tests/browser_subscription_activation.sql"
       - ".github/workflows/browser-homologation.yml"
 
 permissions:

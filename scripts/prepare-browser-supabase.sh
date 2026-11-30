@@ -50,6 +50,7 @@ psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/2
 # is replayed by the disposable concurrency workflow.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260915155500_int11_order_creation_channel.sql" >/dev/null
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_public_fixture.sql" >/dev/null
+psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_subscription_activation.sql" >/dev/null
 # Notify PostgREST after replaying the schema through SQL rather than the CLI.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'" >/dev/null
 supabase status --workdir "$fixture_root" --output json > "$fixture_root/status.json"
