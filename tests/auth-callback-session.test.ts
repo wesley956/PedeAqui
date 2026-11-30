@@ -9,7 +9,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@supabase/ssr", () => ({ createServerClient: mocks.createServerClient }));
 
 describe("auth callback redirect cookies", () => {
-  it("uses the incoming verifier and writes session cookies on the onboarding redirect", async () => {
+  it("writes session cookies on the same-origin navigation response for onboarding", async () => {
     const request = new NextRequest("https://example.com/auth/callback?code=example&next=%2Fonboarding%3Fplan%3Dessential&sb_flow_id=fixture-flow", {
       headers: { cookie: "sb-example-auth-token-code-verifier=fixture-verifier" },
     });
@@ -30,8 +30,11 @@ describe("auth callback redirect cookies", () => {
 
     const response = await GET(request);
     expect(mocks.exchange).toHaveBeenCalledWith("example", { flowId: "fixture-flow" });
-    expect(response.headers.get("location")).toBe("https://example.com/onboarding?plan=essential");
+    expect(response.headers.get("cache-control")).toBe("no-store");
     expect(response.cookies.get("sb-example-auth-token.0")?.value).toBe("fixture-session");
+    const markup = await response.text();
+    expect(markup).toContain('http-equiv="refresh" content="0;url=/onboarding?plan=essential"');
+    expect(markup).toContain('href="/onboarding?plan=essential"');
   });
 
   it("keeps failed exchanges on the login error route", async () => {

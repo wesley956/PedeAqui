@@ -195,6 +195,8 @@ try {
   await customer.locator('input[name="phone"]').fill("11999999999");
   await customer.locator('input[name="name"]').fill("Cliente Homologação");
   await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
   await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
   const orders = await read(admin.from("orders").select("display_number,fulfillment_type,payment_method_snapshot,total_cents")
