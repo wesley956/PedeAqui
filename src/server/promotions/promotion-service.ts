@@ -112,20 +112,20 @@ function normalizeWeekdays(weekdays: number[], productId: string) {
   return normalized;
 }
 
-function normalizeInput(input: PromotionCampaignInput) {
-  const items = input.items.filter((item) => item.productId).map((item) => ({
-    ...item,
-    weekdays: normalizeWeekdays(item.weekdays, item.productId),
-  }));
-  if (items.length === 0) throw new Error("Selecione pelo menos um produto para a promoção.");
-  if (items.some((item) => !Number.isInteger(item.promotionalPriceCents) || item.promotionalPriceCents < 0)) {
+function normalizePromotionItem(item: PromotionCampaignItemInput) {
+  const weekdays = normalizeWeekdays(item.weekdays, item.productId);
+  if (!Number.isInteger(item.promotionalPriceCents) || item.promotionalPriceCents < 0) {
     throw new Error("Informe um preço promocional válido para cada produto selecionado.");
   }
-  for (const item of items) {
-    if (item.startsOn && item.endsOn && item.endsOn < item.startsOn) {
-      throw new Error("A data final não pode ser anterior à data inicial.");
-    }
+  if (item.startsOn && item.endsOn && item.endsOn < item.startsOn) {
+    throw new Error("A data final não pode ser anterior à data inicial.");
   }
+  return { ...item, weekdays };
+}
+
+function normalizeInput(input: PromotionCampaignInput) {
+  const items = input.items.filter((item) => item.productId).map(normalizePromotionItem);
+  if (items.length === 0) throw new Error("Selecione pelo menos um produto para a promoção.");
   return { items, ...normalizeCampaignDetails(input) };
 }
 
@@ -211,7 +211,7 @@ export class PromotionService {
     if (!before) throw new Error("Produto da promoção não encontrado na loja ativa.");
     if (before.updated_at !== revision) throw new Error("A promoção mudou. Atualize a página e tente novamente.");
 
-    const { items: [item] } = normalizeInput({ items: [{ ...input, productId: before.product_id }] });
+    const item = normalizePromotionItem({ ...input, productId: before.product_id });
     const { data: product, error: productError } = await admin.from("products")
       .select("price_cents")
       .eq("id", before.product_id)
