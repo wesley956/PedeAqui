@@ -46,6 +46,9 @@ done < <(find "$project_root/supabase/sql" -maxdepth 1 -type f -name '*.sql' -pr
 # This existing public-product delta is in production but not folded into the
 # canonical files. Replay its exact definition; do not invent a fixture column.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20261111224213_public_item_notes_setting.sql" >/dev/null
+# The checkout calls the production overload with p_channel. The same delta
+# is replayed by the disposable concurrency workflow.
+psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260915155500_int11_order_creation_channel.sql" >/dev/null
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_public_fixture.sql" >/dev/null
 # Notify PostgREST after replaying the schema through SQL rather than the CLI.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -c "notify pgrst, 'reload schema'" >/dev/null

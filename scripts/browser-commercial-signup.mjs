@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, devices } from "playwright";
 
@@ -100,64 +99,18 @@ try {
   const callbackUrl = new URL(verificationUrl.searchParams.get("redirect_to"));
   assert.equal(callbackUrl.origin, app);
   assert.equal(callbackUrl.pathname, "/auth/callback");
-  const authRedirects = [];
-  const sessionHeaderChecks = [];
-  const onboardingHeaderChecks = [];
-  const traceRedirect = response => {
-    if (!response.request().isNavigationRequest()) return;
-    const url = new URL(response.url());
-    authRedirects.push({
-      path: url.pathname,
-      status: response.status(),
-      hasCode: url.searchParams.has("code"),
-      callbackError: url.searchParams.get("error") === "auth_callback",
-      hasPlan: url.searchParams.has("plan"),
-      hasReturnPath: url.searchParams.has("next"),
-    });
-    if (url.pathname === "/auth/callback") {
-      sessionHeaderChecks.push(response.headerValues("set-cookie").then(values =>
-        values.filter(value => /^sb-[^=]+-auth-token(?:\.\d+)?=/.test(value)).length));
-    }
-    if (url.pathname === "/onboarding") {
-      onboardingHeaderChecks.push(response.request().allHeaders().then(headers =>
-        (headers.cookie ?? "").split(";").some(value => /-auth-token(?:\.\d+)?=/.test(value))));
-    }
-  };
-  const verifierCount = (await owner.context().cookies()).filter(cookie => cookie.name.endsWith("-code-verifier")).length;
-  owner.on("response", traceRedirect);
   try {
     await owner.context().unroute("**/*", allowFixtureRequest);
     await owner.goto(link, { waitUntil: "domcontentloaded" });
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
-    checks.authRedirectSucceeded = true;
   } catch {
-    const browserCookies = await owner.context().cookies();
-    const probe = createServerClient(supabase, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
-      cookies: { getAll: () => browserCookies, setAll: () => {} },
-    });
-    const claims = await probe.auth.getClaims();
-    const user = await probe.auth.getUser();
-    checks.authRedirectSucceeded = false;
-    console.log("COMMERCIAL_AUTH_REDIRECT", JSON.stringify({
-      verifierCount, finalPath: new URL(owner.url()).pathname, redirects: authRedirects,
-      sessionHeaders: await Promise.all(sessionHeaderChecks),
-      sentCookieToOnboarding: await Promise.all(onboardingHeaderChecks),
-      browserSessionCookies: browserCookies.filter(cookie => /-auth-token(?:\.\d+)?$/.test(cookie.name)).length,
-      claimsError: claims.error?.code ?? claims.error?.name ?? null,
-      userError: user.error?.code ?? user.error?.name ?? null,
-    }));
-    assert.ok(claims.data?.claims?.sub && user.data?.user?.email_confirmed_at, "E-mail verification must establish a valid session");
+    throw new Error(`E-mail confirmation stopped before onboarding at ${new URL(owner.url()).pathname}`);
   } finally {
-    owner.off("response", traceRedirect);
     await owner.context().route("**/*", allowFixtureRequest);
   }
   checks.emailConfirmed = true;
-  if (!checks.authRedirectSucceeded) {
-    // Check downstream behavior separately while still failing the primary redirect gate.
-    await owner.goto(`${app}/onboarding?plan=${encodeURIComponent(planKey)}`, { waitUntil: "domcontentloaded" });
-  }
 
   await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
@@ -197,6 +150,8 @@ try {
   await customer.locator('input[name="paymentMethod"][value="cash"]').check();
   await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
   await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  const ordersBeforeConfirmation = await read(admin.from("orders").select("id").eq("store_id", store.id));
+  assert.equal(ordersBeforeConfirmation.length, 0);
   await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
   const orders = await read(admin.from("orders").select("display_number,fulfillment_type,payment_method_snapshot,total_cents")
@@ -207,7 +162,6 @@ try {
   assert.equal(orders[0].payment_method_snapshot, "cash");
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
-  assert.equal(checks.authRedirectSucceeded, true, "E-mail verification must return directly to onboarding");
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
