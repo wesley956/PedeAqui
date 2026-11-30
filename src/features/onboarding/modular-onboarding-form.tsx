@@ -44,7 +44,10 @@ export function ModularOnboardingForm({ plans, initialPlanKey, trialDays }: { pl
 
       <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
         {step > 0 ? <Button type="button" tone="secondary" onClick={() => setStep((v) => v - 1)}>Voltar</Button> : <span />}
-        {step < 4 ? <Button type="button" onClick={() => setStep((v) => v + 1)} disabled={(step === 0 && organizationName.trim().length < 2) || (step === 1 && storeName.trim().length < 2) || (step === 3 && !planKey)}>Continuar</Button> : <Button type="submit" size="lg">Criar e começar teste</Button>}
+        {step < 4 ? <Button key="continue" type="button" onClick={(event) => {
+          event.preventDefault();
+          setStep((value) => value + 1);
+        }} disabled={(step === 0 && organizationName.trim().length < 2) || (step === 1 && storeName.trim().length < 2) || (step === 3 && !planKey)}>Continuar</Button> : <Button key="submit" type="submit" size="lg">Criar e começar teste</Button>}
       </div>
     </form>
   );

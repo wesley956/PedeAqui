@@ -7,10 +7,12 @@ on:
       - "src/**"
       - "tests/**"
       - "scripts/browser-homologation.mjs"
+      - "scripts/browser-commercial-signup.mjs"
       - "scripts/browser-order-print-reliability.mjs"
       - "scripts/browser-event-store-closure.mjs"
       - "scripts/prepare-browser-supabase.sh"
       - "supabase/sql/**"
+      - "supabase/migrations/20260915155500_int11_order_creation_channel.sql"
       - "supabase/migrations/20261111224213_public_item_notes_setting.sql"
       - "supabase/tests/browser_public_fixture.sql"
       - ".github/workflows/browser-homologation.yml"
@@ -100,6 +102,9 @@ jobs:
 
       - name: Run public browser homologation
         run: node scripts/browser-homologation.mjs
+
+      - name: Validate commercial signup and first order on disposable services
+        run: node scripts/browser-commercial-signup.mjs
 
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs
