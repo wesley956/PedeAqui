@@ -96,6 +96,7 @@ try {
   assert.equal(new URL(link).origin, supabase);
   const authRedirects = [];
   const sessionHeaderChecks = [];
+  const onboardingHeaderChecks = [];
   const traceRedirect = response => {
     if (!response.request().isNavigationRequest()) return;
     const url = new URL(response.url());
@@ -111,6 +112,10 @@ try {
       sessionHeaderChecks.push(response.headerValues("set-cookie").then(values =>
         values.filter(value => /^sb-[^=]+-auth-token(?:\.\d+)?=/.test(value)).length));
     }
+    if (url.pathname === "/onboarding") {
+      onboardingHeaderChecks.push(response.request().allHeaders().then(headers =>
+        (headers.cookie ?? "").split(";").some(value => /-auth-token(?:\.\d+)?=/.test(value))));
+    }
   };
   const verifierCount = (await owner.context().cookies()).filter(cookie => cookie.name.endsWith("-code-verifier")).length;
   owner.on("response", traceRedirect);
@@ -119,6 +124,7 @@ try {
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
+    checks.authRedirectSucceeded = true;
   } catch {
     const browserCookies = await owner.context().cookies();
     const probe = createServerClient(supabase, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
@@ -126,17 +132,24 @@ try {
     });
     const claims = await probe.auth.getClaims();
     const user = await probe.auth.getUser();
-    throw new Error(`E-mail verification did not reach onboarding: ${JSON.stringify({
+    checks.authRedirectSucceeded = false;
+    console.log("COMMERCIAL_AUTH_REDIRECT", JSON.stringify({
       verifierCount, finalPath: new URL(owner.url()).pathname, redirects: authRedirects,
       sessionHeaders: await Promise.all(sessionHeaderChecks),
+      sentCookieToOnboarding: await Promise.all(onboardingHeaderChecks),
       browserSessionCookies: browserCookies.filter(cookie => /-auth-token(?:\.\d+)?$/.test(cookie.name)).length,
       claimsError: claims.error?.code ?? claims.error?.name ?? null,
       userError: user.error?.code ?? user.error?.name ?? null,
-    })}`);
+    }));
+    assert.ok(claims.data?.claims?.sub && user.data?.user?.email_confirmed_at, "E-mail verification must establish a valid session");
   } finally {
     owner.off("response", traceRedirect);
   }
   checks.emailConfirmed = true;
+  if (!checks.authRedirectSucceeded) {
+    // Check downstream behavior separately while still failing the primary redirect gate.
+    await owner.goto(`${app}/onboarding?plan=${encodeURIComponent(planKey)}`, { waitUntil: "domcontentloaded" });
+  }
 
   await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
@@ -183,6 +196,7 @@ try {
   assert.equal(orders[0].payment_method_snapshot, "cash");
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
+  assert.equal(checks.authRedirectSucceeded, true, "E-mail verification must return directly to onboarding");
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();

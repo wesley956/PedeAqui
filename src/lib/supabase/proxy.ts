@@ -23,6 +23,9 @@ export async function updateSession(request: NextRequest, forwardedHeaders = new
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const publishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const pathname = request.nextUrl.pathname;
+  const diagnostic = pathname === "/onboarding" &&
+    process.env.GITHUB_ACTIONS === "true" &&
+    url === "http://127.0.0.1:54321";
   const isProtected = PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
   if (!url || !publishableKey) {
@@ -53,8 +56,15 @@ export async function updateSession(request: NextRequest, forwardedHeaders = new
       },
     });
 
-    const { data } = await supabase.auth.getClaims();
+    const { data, error } = await supabase.auth.getClaims();
     const isAuthenticated = Boolean(data?.claims?.sub);
+    if (diagnostic) {
+      console.log("ONBOARDING_AUTH_FIXTURE", JSON.stringify({
+        sessionCookieCount: request.cookies.getAll().filter(cookie => /-auth-token(?:\.\d+)?$/.test(cookie.name)).length,
+        hasClaims: isAuthenticated,
+        authError: error?.code ?? error?.name ?? null,
+      }));
+    }
     if (!isAuthenticated && isProtected) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/login";
@@ -67,7 +77,10 @@ export async function updateSession(request: NextRequest, forwardedHeaders = new
       return redirectWithCookies(new URL(returnPath, request.url));
     }
     return response;
-  } catch {
+  } catch (error) {
+    if (diagnostic) {
+      console.log("ONBOARDING_AUTH_FIXTURE_EXCEPTION", error instanceof Error ? error.name : "unknown");
+    }
     if (isProtected) {
       const loginUrl = request.nextUrl.clone();
       loginUrl.pathname = "/login";
