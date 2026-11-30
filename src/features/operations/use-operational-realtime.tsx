@@ -45,7 +45,6 @@ export function useOperationalRealtime<T extends RealtimeRow>({
   const [rows, setRows] = useState(initialRows);
   const [status, setStatus] = useState<OperationalRealtimeStatus>("connecting");
   const statusRef = useRef<OperationalRealtimeStatus>("connecting");
-  const statusChangedAt = useRef<number | null>(null);
   const versions = useRef(new Map<string, number>());
   const appliedEvents = useRef(0);
   const insertCallback = useRef(onInsert);
@@ -63,20 +62,29 @@ export function useOperationalRealtime<T extends RealtimeRow>({
   useEffect(() => {
     const scope = realtimeStoreScope(storeId);
     if (!scope) return;
-    statusChangedAt.current = Date.now();
+    let disposed = false;
+    let statusChangedAt = performance.now();
     const supabase = createClient();
-    const updateStatus = (next: OperationalRealtimeStatus) => {
+    const updateStatus = (
+      next: OperationalRealtimeStatus,
+      reason: "subscribed" | "channel_error" | "timed_out" | "closed" | "browser_online",
+    ) => {
+      if (disposed) return;
       const previous = statusRef.current;
       if (previous === next) return;
-      const durationMs = statusChangedAt.current === null ? null : Date.now() - statusChangedAt.current;
-      statusChangedAt.current = Date.now();
+      const now = performance.now();
+      const durationMs = previous === "connected" ? null : Math.min(86_400_000, Math.round(now - statusChangedAt));
+      statusChangedAt = now;
       statusRef.current = next;
       setStatus(next);
       trackProductExperience({
         eventName: "px.realtime.connection",
         outcome: next === "connected" ? (previous === "degraded" ? "recovered" : "success") : next === "degraded" ? "failure" : "unknown",
         durationMs,
-        metadata: { surface, state: next, previous_state: previous, transport: "supabase_realtime" },
+        metadata: {
+          surface, state: next, previous_state: previous, transport: "supabase_realtime",
+          reason, browser_online: navigator.onLine, visibility: document.visibilityState,
+        },
       });
     };
     const apply = (event: RowEvent<T>) => {
@@ -99,9 +107,11 @@ export function useOperationalRealtime<T extends RealtimeRow>({
     };
     const channel = supabase.channel(`operational:${surface}:${scope.storeId}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: scope.filter }, async (payload) => {
+        if (disposed) return;
         const raw = (payload.eventType === "DELETE" ? payload.old : payload.new) as Record<string, unknown>;
         if (typeof raw.id !== "string") return;
         const row = resolver.current ? await resolver.current(raw) : raw as T;
+        if (disposed) return;
         if (!row) {
           startTransition(() => setRows((current) => current.filter((item) => item.id !== raw.id)));
           return;
@@ -109,20 +119,26 @@ export function useOperationalRealtime<T extends RealtimeRow>({
         apply({ eventType: payload.eventType, row, committedAt: payload.commit_timestamp });
       })
       .subscribe((next) => {
-        if (next === "SUBSCRIBED") updateStatus("connected");
-        else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) updateStatus("degraded");
-        else updateStatus("connecting");
+        switch (next) {
+          case "SUBSCRIBED": updateStatus("connected", "subscribed"); break;
+          case "CHANNEL_ERROR": updateStatus("degraded", "channel_error"); break;
+          case "TIMED_OUT": updateStatus("degraded", "timed_out"); break;
+          case "CLOSED": updateStatus("degraded", "closed"); break;
+        }
       });
-    const reconcile = () => router.refresh();
-    const regularTimer = window.setInterval(reconcile, reconcileEveryMs);
+    const reconcile = () => { if (navigator.onLine) router.refresh(); };
+    const regularTimer = window.setInterval(() => {
+      if (statusRef.current === "connected") reconcile();
+    }, reconcileEveryMs);
     const degradedTimer = window.setInterval(() => {
-      if (statusRef.current !== "connected" && navigator.onLine) reconcile();
+      if (statusRef.current !== "connected") reconcile();
     }, degradedReconcileMs);
-    const online = () => { updateStatus("connecting"); reconcile(); };
+    const online = () => { updateStatus("connecting", "browser_online"); reconcile(); };
     const visible = () => { if (document.visibilityState === "visible") reconcile(); };
     window.addEventListener("online", online);
     document.addEventListener("visibilitychange", visible);
     return () => {
+      disposed = true;
       window.clearInterval(regularTimer);
       window.clearInterval(degradedTimer);
       window.removeEventListener("online", online);
