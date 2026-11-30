@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { createServerClient } from "@supabase/ssr";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, devices } from "playwright";
 
@@ -94,6 +95,7 @@ try {
   assert.ok(link, "Signup email contains a verification link");
   assert.equal(new URL(link).origin, supabase);
   const authRedirects = [];
+  const sessionHeaderChecks = [];
   const traceRedirect = response => {
     if (!response.request().isNavigationRequest()) return;
     const url = new URL(response.url());
@@ -103,7 +105,12 @@ try {
       hasCode: url.searchParams.has("code"),
       callbackError: url.searchParams.get("error") === "auth_callback",
       hasPlan: url.searchParams.has("plan"),
+      hasReturnPath: url.searchParams.has("next"),
     });
+    if (url.pathname === "/auth/callback") {
+      sessionHeaderChecks.push(response.headerValues("set-cookie").then(values =>
+        values.filter(value => /^sb-[^=]+-auth-token(?:\.\d+)?=/.test(value)).length));
+    }
   };
   const verifierCount = (await owner.context().cookies()).filter(cookie => cookie.name.endsWith("-code-verifier")).length;
   owner.on("response", traceRedirect);
@@ -113,8 +120,18 @@ try {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
   } catch {
+    const browserCookies = await owner.context().cookies();
+    const probe = createServerClient(supabase, process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY, {
+      cookies: { getAll: () => browserCookies, setAll: () => {} },
+    });
+    const claims = await probe.auth.getClaims();
+    const user = await probe.auth.getUser();
     throw new Error(`E-mail verification did not reach onboarding: ${JSON.stringify({
       verifierCount, finalPath: new URL(owner.url()).pathname, redirects: authRedirects,
+      sessionHeaders: await Promise.all(sessionHeaderChecks),
+      browserSessionCookies: browserCookies.filter(cookie => /-auth-token(?:\.\d+)?$/.test(cookie.name)).length,
+      claimsError: claims.error?.code ?? claims.error?.name ?? null,
+      userError: user.error?.code ?? user.error?.name ?? null,
     })}`);
   } finally {
     owner.off("response", traceRedirect);
