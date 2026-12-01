@@ -4,8 +4,15 @@ vi.mock("@/server/pdv/events/event-service", () => ({
   PdvEventService: { create: vi.fn() },
 }));
 
-import { POST } from "@/app/api/pdv/events/route";
+vi.mock("@/server/auth/session", () => ({
+  getAuthenticatedUser: vi.fn(async (): Promise<{ id: string; email: string | null } | null> => ({
+    id: "operator", email: null,
+  })),
+}));
+
+import { GET, POST } from "@/app/api/pdv/events/route";
 import { createPdvEvent } from "@/features/pdv/events/event-requests";
+import { getAuthenticatedUser } from "@/server/auth/session";
 import { PdvEventService } from "@/server/pdv/events/event-service";
 
 const input = {
@@ -39,6 +46,20 @@ describe("transporte do cadastro de eventos", () => {
     });
     expect(fetchMock.mock.calls[0]).toEqual(fetchMock.mock.calls[1]);
     expect(PdvEventService.create).toHaveBeenCalledExactlyOnceWith(input, "event-key");
+  });
+
+  it("devolve uma resposta de sessão expirada para a listagem e o cadastro", async () => {
+    vi.mocked(getAuthenticatedUser).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+
+    expect((await GET()).status).toBe(401);
+    const response = await POST(new Request("https://pedeaqui.test/api/pdv/events", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ input, key: "event-key" }),
+    }));
+
+    expect(response.status).toBe(401);
+    expect(PdvEventService.create).not.toHaveBeenCalled();
   });
 
   it("rejeita uma solicitação de outra origem antes de chamar o serviço", async () => {
