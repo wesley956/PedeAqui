@@ -28,7 +28,7 @@ afterEach(() => {
 describe("transporte do cadastro de eventos", () => {
   it("envia o cadastro e conserva os mesmos dados e chave ao repetir uma resposta perdida", async () => {
     vi.mocked(PdvEventService.create).mockResolvedValue(input.id);
-    const fetchMock = vi.fn(async (_path: string, init: RequestInit) =>
+    const fetchMock = vi.fn(async (_path: string, init: RequestInit): Promise<Response> =>
       POST(new Request("https://pedeaqui.test/api/pdv/events", init)));
     fetchMock.mockImplementationOnce(async () => new Response("Gateway timeout", { status: 504 }));
     vi.stubGlobal("fetch", fetchMock);

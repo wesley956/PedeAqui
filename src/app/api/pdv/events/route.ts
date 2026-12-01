@@ -28,7 +28,7 @@ export async function POST(request: Request) {
     return createFailure("A origem da solicitação é inválida.", 403);
   }
   // A cross-origin browser request with this content type requires a CORS preflight.
-  if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") {
+  if (request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() !== "application/json") {
     return createFailure("Formato de solicitação inválido.", 415);
   }
 
