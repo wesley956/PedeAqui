@@ -43,6 +43,7 @@ export type PromotionCampaignInput = {
 };
 
 const WEEKDAY: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+const promotionColumns = "id,promotion_group_id,campaign_name,organization_id,store_id,product_id,promotional_price_cents,weekdays,starts_on,ends_on,starts_at,ends_at,label,active,created_at,updated_at" as const;
 
 function localParts(now: Date, timeZone: string) {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -111,25 +112,29 @@ function normalizeWeekdays(weekdays: number[], productId: string) {
   return normalized;
 }
 
-function normalizeInput(input: PromotionCampaignInput) {
-  const items = input.items.filter((item) => item.productId).map((item) => ({
-    ...item,
-    weekdays: normalizeWeekdays(item.weekdays, item.productId),
-  }));
-  if (items.length === 0) throw new Error("Selecione pelo menos um produto para a promoção.");
-  if (items.some((item) => !Number.isInteger(item.promotionalPriceCents) || item.promotionalPriceCents < 0)) {
+function normalizePromotionItem(item: PromotionCampaignItemInput) {
+  const weekdays = normalizeWeekdays(item.weekdays, item.productId);
+  if (!Number.isInteger(item.promotionalPriceCents) || item.promotionalPriceCents < 0) {
     throw new Error("Informe um preço promocional válido para cada produto selecionado.");
   }
-  for (const item of items) {
-    if (item.startsOn && item.endsOn && item.endsOn < item.startsOn) {
-      throw new Error("A data final não pode ser anterior à data inicial.");
-    }
+  if (item.startsOn && item.endsOn && item.endsOn < item.startsOn) {
+    throw new Error("A data final não pode ser anterior à data inicial.");
   }
+  return { ...item, weekdays };
+}
+
+function normalizeInput(input: PromotionCampaignInput) {
+  const items = input.items.filter((item) => item.productId).map(normalizePromotionItem);
+  if (items.length === 0) throw new Error("Selecione pelo menos um produto para a promoção.");
+  return { items, ...normalizeCampaignDetails(input) };
+}
+
+function normalizeCampaignDetails(input: Omit<PromotionCampaignInput, "items">) {
   const campaignName = input.campaignName?.trim() || null;
   if (campaignName && campaignName.length > 80) throw new Error("O nome da promoção deve ter no máximo 80 caracteres.");
   const label = input.label?.trim() || null;
   if (label && label.length > 48) throw new Error("O texto da promoção deve ter no máximo 48 caracteres.");
-  return { ...input, items, campaignName, label, active: input.active ?? true };
+  return { campaignName, label, active: input.active ?? true };
 }
 
 function isMissingPromotionRpc(error: { code?: string; message?: string } | null) {
@@ -158,12 +163,89 @@ export class PromotionService {
     if (!context.storeId) throw new Error("An active store is required for promotions");
     const admin = createAdminClient();
     const { data, error } = await admin.from("product_promotions")
-      .select("id,promotion_group_id,campaign_name,organization_id,store_id,product_id,promotional_price_cents,weekdays,starts_on,ends_on,starts_at,ends_at,label,active,created_at,updated_at")
+      .select(promotionColumns)
       .eq("organization_id", context.organizationId)
       .eq("store_id", context.storeId)
       .order("updated_at", { ascending: false });
     if (error) throw error;
     return data ?? [];
+  }
+
+  static async updateCampaignDetails(groupId: string, input: Omit<PromotionCampaignInput, "items">) {
+    const values = normalizeCampaignDetails(input);
+    const context = await authorize(PERMISSIONS.PRODUCTS_EDIT);
+    if (!context.storeId) throw new Error("Selecione uma loja para editar a promoção.");
+    const admin = createAdminClient();
+    const { data, error } = await admin.from("product_promotions")
+      .update({
+        campaign_name: values.campaignName,
+        label: values.label,
+        active: values.active,
+        updated_at: new Date().toISOString(),
+        updated_by: context.userId,
+      })
+      .eq("promotion_group_id", groupId)
+      .eq("organization_id", context.organizationId)
+      .eq("store_id", context.storeId)
+      .select(promotionColumns);
+    if (error) throw error;
+    if (!data?.length) throw new Error("Promoção não encontrada na loja ativa.");
+
+    const action = values.active ? "promotion.campaign_updated" : "promotion.campaign_disabled";
+    await AuditService.record(context, { action, entityType: "promotion_campaign", entityId: groupId, after: data });
+    await EventService.enqueue(context, { type: action, entityType: "promotion_campaign", entityId: groupId, payload: { product_ids: data.map((row) => row.product_id) } });
+    return data.map((row) => row.product_id);
+  }
+
+  static async updateCampaignItem(id: string, revision: string, input: Omit<PromotionCampaignItemInput, "productId">) {
+    const context = await authorize(PERMISSIONS.PRODUCTS_EDIT);
+    if (!context.storeId) throw new Error("Selecione uma loja para editar a promoção.");
+    const admin = createAdminClient();
+    const { data: before, error: readError } = await admin.from("product_promotions")
+      .select(promotionColumns)
+      .eq("id", id)
+      .eq("organization_id", context.organizationId)
+      .eq("store_id", context.storeId)
+      .maybeSingle();
+    if (readError) throw readError;
+    if (!before) throw new Error("Produto da promoção não encontrado na loja ativa.");
+    if (before.updated_at !== revision) throw new Error("A promoção mudou. Atualize a página e tente novamente.");
+
+    const item = normalizePromotionItem({ ...input, productId: before.product_id });
+    const { data: product, error: productError } = await admin.from("products")
+      .select("price_cents")
+      .eq("id", before.product_id)
+      .eq("organization_id", context.organizationId)
+      .eq("store_id", context.storeId)
+      .is("deleted_at", null)
+      .maybeSingle();
+    if (productError) throw productError;
+    if (!product) throw new Error("Produto não encontrado na loja ativa.");
+    if (item.promotionalPriceCents >= Number(product.price_cents)) throw new Error("O preço promocional precisa ser menor que o preço normal.");
+
+    const { data: after, error } = await admin.from("product_promotions")
+      .update({
+        promotional_price_cents: item.promotionalPriceCents,
+        weekdays: item.weekdays,
+        starts_on: item.startsOn || null,
+        ends_on: item.endsOn || null,
+        starts_at: item.startsAt || null,
+        ends_at: item.endsAt || null,
+        updated_at: new Date().toISOString(),
+        updated_by: context.userId,
+      })
+      .eq("id", before.id)
+      .eq("organization_id", context.organizationId)
+      .eq("store_id", context.storeId)
+      .eq("updated_at", revision)
+      .select(promotionColumns)
+      .maybeSingle();
+    if (error) throw error;
+    if (!after) throw new Error("A promoção mudou. Atualize a página e tente novamente.");
+
+    await AuditService.record(context, { action: "promotion.item_updated", entityType: "promotion_campaign", entityId: before.promotion_group_id, before, after });
+    await EventService.enqueue(context, { type: "promotion.item_updated", entityType: "promotion_campaign", entityId: before.promotion_group_id, payload: { product_id: before.product_id } });
+    return before.product_id;
   }
 
   static async saveCampaign(input: PromotionCampaignInput) {
