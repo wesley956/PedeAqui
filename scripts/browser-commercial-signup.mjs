@@ -73,8 +73,19 @@ async function pageFor(browser, options = devices["Pixel 7"]) {
   return context.newPage();
 }
 
+async function openOperationPage(page, pathname) {
+  let response;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
+    if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
+    await delay(750);
+  }
+  assert.equal(response?.status(), 200, `Operator page ${pathname} did not load`);
+  assert.equal(new URL(page.url()).pathname, pathname, "Operator session did not reach the requested page");
+}
+
 async function completePickup(operator, customer, store, order) {
-  const detailUrl = `${app}/pedidos/${order.id}`;
+  const detailPath = `/pedidos/${order.id}`;
   const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
   await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
 
@@ -85,7 +96,11 @@ async function completePickup(operator, customer, store, order) {
     let state;
     for (let attempt = 0; attempt < 25; attempt++) {
       state = await orderState();
-      if (state[field] === expected) return;
+      if (state[field] === expected) {
+        checks.pickupTransitions ??= {};
+        checks.pickupTransitions[expected] = true;
+        return;
+      }
       await delay(400);
     }
     assert.equal(state[field], expected, `${label} did not persist ${field}`);
@@ -97,19 +112,19 @@ async function completePickup(operator, customer, store, order) {
     ["Marcar pronto", "production_status", "ready"],
     ["Liberar retirada", "fulfillment_status", "awaiting_pickup"],
   ]) {
-    await operator.goto(detailUrl);
+    await openOperationPage(operator, detailPath);
     await advance(label, field, expected);
   }
   await customer.reload();
   await trackingStep.getByText("Pronto para retirada", { exact: true }).waitFor();
-  await operator.goto(detailUrl);
+  await openOperationPage(operator, detailPath);
   await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
 
-  await operator.goto(`${app}/pedidos`);
+  await openOperationPage(operator, "/pedidos");
   await advance("Marcar pago", "payment_status", "paid");
-  await operator.goto(detailUrl);
+  await openOperationPage(operator, detailPath);
   await advance("Concluir pedido", "order_status", "completed");
-  await operator.goto(`${app}/pedidos/historico`);
+  await openOperationPage(operator, "/pedidos/historico");
   const history = operator.locator("article").filter({ hasText: "Cliente Homologação" });
   await history.getByText("Finalizado", { exact: true }).waitFor();
   await history.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
