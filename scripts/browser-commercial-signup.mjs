@@ -67,10 +67,43 @@ function allowFixtureRequest(route) {
   return [app, supabase].includes(origin) ? route.continue() : route.abort();
 }
 
-async function pageFor(browser) {
-  const context = await browser.newContext({ ...devices["Pixel 7"], serviceWorkers: "block" });
+async function pageFor(browser, options = devices["Pixel 7"]) {
+  const context = await browser.newContext({ ...options, serviceWorkers: "block" });
   await context.route("**/*", allowFixtureRequest);
   return context.newPage();
+}
+
+async function completePickup(operator, customer, store, order) {
+  const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
+
+  await operator.goto(`${app}/pedidos/${order.id}`);
+  for (const label of ["Aceitar pedido", "Iniciar produção", "Marcar pronto", "Liberar retirada"]) {
+    await operator.getByRole("button", { name: label, exact: true }).click();
+  }
+  const pickedUp = operator.getByRole("button", { name: "Cliente retirou", exact: true });
+  await pickedUp.waitFor();
+  await customer.reload();
+  await trackingStep.getByText("Pronto para retirada", { exact: true }).waitFor();
+  await pickedUp.click();
+  await operator.locator('[aria-label="Situação atual do pedido"]').getByText("Retirado pelo cliente", { exact: true }).waitFor();
+
+  await operator.goto(`${app}/pedidos`);
+  await operator.getByRole("button", { name: "Marcar pago", exact: true }).click();
+  await operator.getByRole("button", { name: "Concluir pedido", exact: true }).click();
+  await operator.getByRole("region", { name: "Finalizados recentemente" }).locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+  await operator.getByRole("link", { name: /Abrir histórico completo/ }).click();
+  const history = operator.locator("article").filter({ hasText: "Cliente Homologação" });
+  await history.getByText("Finalizado", { exact: true }).waitFor();
+  await history.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+
+  await customer.reload();
+  await trackingStep.getByText("Retirado", { exact: true }).waitFor();
+  const finalOrder = await read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
+  assert.deepEqual(finalOrder, {
+    order_status: "completed", production_status: "ready", fulfillment_status: "picked_up_by_customer", payment_status: "paid",
+  });
 }
 
 const browser = await chromium.launch();
@@ -154,7 +187,7 @@ try {
   assert.equal(ordersBeforeConfirmation.length, 0);
   await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
-  const orders = await read(admin.from("orders").select("display_number,fulfillment_type,payment_method_snapshot,total_cents")
+  const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id));
   assert.equal(orders.length, 1);
   assert.ok(Number(orders[0].display_number) > 0);
@@ -162,6 +195,12 @@ try {
   assert.equal(orders[0].payment_method_snapshot, "cash");
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
+
+  const operator = await pageFor(browser, {
+    viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
+  });
+  await completePickup(operator, customer, store, orders[0]);
+  checks.firstPickupOrderCompletedAndTracked = true;
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
