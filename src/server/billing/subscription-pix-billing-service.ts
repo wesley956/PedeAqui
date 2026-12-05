@@ -78,7 +78,9 @@ export class SubscriptionPixBillingService {
     const { data: subscriptions, error } = await admin
       .from("organization_subscriptions")
       .select("id,organization_id,plan_version_id,status,billing_interval,agreed_price_cents,next_due_at,payment_status,access_suspended_at")
-      .in("status", ["active", "past_due"])
+      .in("status", ["trialing", "active", "past_due"])
+      .is("access_suspended_at", null)
+      .neq("payment_status", "waived")
       .in("billing_interval", ["month", "year"])
       .not("agreed_price_cents", "is", null)
       .not("next_due_at", "is", null)
@@ -98,10 +100,14 @@ export class SubscriptionPixBillingService {
 
         const [{ data: addons, error: addonsError }, { data: organization, error: organizationError }] = await Promise.all([
           admin.from("subscription_addons").select("unit_price_cents,quantity,status").eq("subscription_id", subscription.id).eq("status", "active"),
-          admin.from("organizations").select("email").eq("id", subscription.organization_id).single(),
+          admin.from("organizations").select("email,status").eq("id", subscription.organization_id).single(),
         ]);
         if (addonsError) throw addonsError;
         if (organizationError) throw organizationError;
+        if (!organization || ["suspended", "cancelled"].includes(organization.status)) {
+          result.skipped += 1;
+          continue;
+        }
 
         const addonCents = (addons ?? []).reduce((sum, item) => sum + item.unit_price_cents * item.quantity, 0);
         const amountCents = subscription.agreed_price_cents + addonCents;
