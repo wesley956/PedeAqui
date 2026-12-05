@@ -16,7 +16,9 @@ export class SubscriptionBillingContactService {
     const { data: subscriptions, error: subscriptionsError } = await admin
       .from("organization_subscriptions")
       .select("organization_id")
-      .in("status", ["active", "past_due"])
+      .in("status", ["trialing", "active", "past_due"])
+      .is("access_suspended_at", null)
+      .neq("payment_status", "waived")
       .in("billing_interval", ["month", "year"]);
     if (subscriptionsError) throw subscriptionsError;
 
