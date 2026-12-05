@@ -68,12 +68,12 @@ export default async function CustomerSubscriptionPage() {
       </section>
 
       <section className={styles.card}>
-        <div><p className={styles.eyebrow}>REGRAS DE COBRANÇA</p><h2>Como funcionam vencimento, carência e bloqueio</h2></div>
+        <div><p className={styles.eyebrow}>REGRAS DE COBRANÇA</p><h2>Como funciona sua assinatura</h2></div>
         <div className={styles.rows}>
-          <Row label="Vencimento" value={subscription.billingDueDay ? `Todo dia ${subscription.billingDueDay}` : "Conforme o próximo vencimento"} helper="O PIX da mensalidade é disponibilizado no painel antes do vencimento." />
-          <Row label="Carência após o vencimento" value={`${subscription.gracePeriodDays} dia${subscription.gracePeriodDays === 1 ? "" : "s"}`} helper="Se o pagamento ainda não tiver sido confirmado, o acesso continua funcionando normalmente durante esse período de tolerância." />
-          <Row label="Após a carência" value="Acesso operacional suspenso" helper="Se a mensalidade continuar em aberto após o fim da tolerância, o uso operacional do PedeAqui é suspenso até a regularização. Seus dados permanecem preservados." />
-          <Row label="Confirmação e reativação" value="Automáticas" helper="Quando o Mercado Pago confirma o PIX, o PedeAqui registra o pagamento, atualiza a próxima mensalidade e libera automaticamente um acesso que tenha sido suspenso por inadimplência." />
+          <Row label="Vencimento mensal" value={subscription.billingDueDay ? `Todo dia ${subscription.billingDueDay}` : "Conforme o próximo vencimento"} helper="Consulte a mensalidade e gere o Pix na seção de pagamento." />
+          <Row label="Período de tolerância" value={`${subscription.gracePeriodDays} dia${subscription.gracePeriodDays === 1 ? "" : "s"}`} helper="Após o vencimento, os recursos contratados continuam disponíveis durante esse prazo." />
+          <Row label="Após a tolerância" value="Suspensão temporária" helper="Se a mensalidade permanecer em aberto, o acesso operacional será suspenso até a regularização. Seus dados serão preservados." />
+          <Row label="Renovação e reativação" value="Automáticas" helper="Após a confirmação do Pix pelo Mercado Pago, a assinatura é renovada e o acesso é restabelecido, se necessário." />
         </div>
       </section>
 
