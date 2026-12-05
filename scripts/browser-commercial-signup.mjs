@@ -67,10 +67,73 @@ function allowFixtureRequest(route) {
   return [app, supabase].includes(origin) ? route.continue() : route.abort();
 }
 
-async function pageFor(browser) {
-  const context = await browser.newContext({ ...devices["Pixel 7"], serviceWorkers: "block" });
+async function pageFor(browser, options = devices["Pixel 7"]) {
+  const context = await browser.newContext({ ...options, serviceWorkers: "block" });
   await context.route("**/*", allowFixtureRequest);
   return context.newPage();
+}
+
+async function openOperationPage(page, pathname) {
+  let response;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
+    if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
+    await delay(750);
+  }
+  assert.equal(response?.status(), 200, `Operator page ${pathname} did not load`);
+  assert.equal(new URL(page.url()).pathname, pathname, "Operator session did not reach the requested page");
+}
+
+async function completePickup(operator, customer, store, order) {
+  const detailPath = `/pedidos/${order.id}`;
+  const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
+
+  const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
+  async function advance(label, field, expected) {
+    await operator.getByRole("button", { name: label, exact: true }).click();
+    let state;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      state = await orderState();
+      if (state[field] === expected) {
+        checks.pickupTransitions ??= {};
+        checks.pickupTransitions[expected] = true;
+        return;
+      }
+      await delay(400);
+    }
+    assert.equal(state[field], expected, `${label} did not persist ${field}`);
+  }
+
+  for (const [label, field, expected] of [
+    ["Aceitar pedido", "order_status", "confirmed"],
+    ["Iniciar produção", "production_status", "preparing"],
+    ["Marcar pronto", "production_status", "ready"],
+    ["Liberar retirada", "fulfillment_status", "awaiting_pickup"],
+  ]) {
+    await openOperationPage(operator, detailPath);
+    await advance(label, field, expected);
+  }
+  await customer.reload();
+  await trackingStep.getByText("Pronto para retirada", { exact: true }).waitFor();
+  await openOperationPage(operator, detailPath);
+  await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
+
+  await openOperationPage(operator, "/pedidos");
+  await advance("Marcar pago", "payment_status", "paid");
+  await openOperationPage(operator, detailPath);
+  await advance("Concluir pedido", "order_status", "completed");
+  await openOperationPage(operator, "/pedidos/historico");
+  const history = operator.locator("article").filter({ hasText: "Cliente Homologação" });
+  await history.getByText("Finalizado", { exact: true }).waitFor();
+  await history.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+
+  await customer.reload();
+  await trackingStep.getByText("Retirado", { exact: true }).waitFor();
+  assert.deepEqual(await orderState(), {
+    order_status: "completed", production_status: "ready", fulfillment_status: "picked_up_by_customer", payment_status: "paid",
+  });
 }
 
 const browser = await chromium.launch();
@@ -154,7 +217,7 @@ try {
   assert.equal(ordersBeforeConfirmation.length, 0);
   await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
-  const orders = await read(admin.from("orders").select("display_number,fulfillment_type,payment_method_snapshot,total_cents")
+  const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id));
   assert.equal(orders.length, 1);
   assert.ok(Number(orders[0].display_number) > 0);
@@ -162,6 +225,12 @@ try {
   assert.equal(orders[0].payment_method_snapshot, "cash");
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
+
+  const operator = await pageFor(browser, {
+    viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
+  });
+  await completePickup(operator, customer, store, orders[0]);
+  checks.firstPickupOrderCompletedAndTracked = true;
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();

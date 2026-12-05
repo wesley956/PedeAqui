@@ -50,7 +50,7 @@ jobs:
           fi
           for file in "${files[@]}"; do
             case "$file" in
-              scripts/infra/deploy-vps.sh|tests/*|docs/*|.github/*|README.md|CONTRIBUTING.md) ;;
+              scripts/infra/deploy-vps.sh|scripts/browser-commercial-signup.mjs|tests/*|docs/*|.github/*|README.md|CONTRIBUTING.md) ;;
               *) echo "Runtime-affecting or unknown change: $file"; exit 0 ;;
             esac
           done
