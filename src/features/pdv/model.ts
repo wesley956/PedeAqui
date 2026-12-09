@@ -27,13 +27,12 @@ export function filterPosProducts(products: readonly PosProduct[], categoryId: s
 }
 
 export function validateModifierSelection(product: PosProduct, modifierIds: readonly string[]) {
-  const unique = new Set(modifierIds);
-  if (unique.size !== modifierIds.length) return { valid: false as const, message: "Adicional duplicado." };
+  if (modifierIds.length > 40) return { valid: false as const, message: "Selecione no máximo 40 adicionais." };
   const allowed = new Set(product.modifierGroups.flatMap((group) => group.modifiers.map((modifier) => modifier.id)));
-  for (const modifierId of unique) if (!allowed.has(modifierId)) return { valid: false as const, message: "Adicional indisponível para este produto." };
+  for (const modifierId of modifierIds) if (!allowed.has(modifierId)) return { valid: false as const, message: "Adicional indisponível para este produto." };
   for (const group of product.modifierGroups) {
-    let selected = 0;
-    for (const modifier of group.modifiers) if (unique.has(modifier.id)) selected += 1;
+    const groupIds = new Set(group.modifiers.map((modifier) => modifier.id));
+    const selected = modifierIds.filter((id) => groupIds.has(id)).length;
     if (selected < group.minSelection) return { valid: false as const, message: `${group.name}: selecione pelo menos ${group.minSelection}.` };
     if (selected > group.maxSelection) return { valid: false as const, message: `${group.name}: selecione no máximo ${group.maxSelection}.` };
   }
@@ -41,9 +40,8 @@ export function validateModifierSelection(product: PosProduct, modifierIds: read
 }
 
 export function projectedUnitPriceCents(product: PosProduct, modifierIds: readonly string[]) {
-  const selected = new Set(modifierIds);
   let total = product.priceCents;
-  for (const group of product.modifierGroups) for (const modifier of group.modifiers) if (selected.has(modifier.id)) total += modifier.priceCents;
+  for (const group of product.modifierGroups) for (const modifier of group.modifiers) total += modifier.priceCents * modifierIds.filter((id) => id === modifier.id).length;
   if (!Number.isSafeInteger(total) || total < 0) throw new Error("Preço projetado inválido");
   return total;
 }
