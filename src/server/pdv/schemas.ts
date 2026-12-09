@@ -6,9 +6,7 @@ export const posSaleItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: z.number().int().min(1).max(999),
   note: z.string().trim().max(500).optional().default(""),
-  modifierIds: z.array(z.string().uuid()).max(40).superRefine((ids, ctx) => {
-    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "Adicional duplicado" });
-  }),
+  modifierIds: z.array(z.string().uuid()).max(40),
 });
 
 export const posPaymentLineSchema = z.object({

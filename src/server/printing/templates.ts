@@ -160,7 +160,7 @@ function aggregateModifiers(modifiers: PrintModifier[]) {
   }
   return [...map.values()];
 }
-function printModifiers(lines: string[], modifiers: PrintModifier[], width: number) {
+function printModifiers(lines: string[], modifiers: PrintModifier[], width: number, itemQuantity: number) {
   const aggregated = aggregateModifiers(modifiers);
   const flavors = aggregated.filter((modifier) => isFlavorGroup(modifier.group));
   const others = aggregated.filter((modifier) => !isFlavorGroup(modifier.group));
@@ -168,9 +168,9 @@ function printModifiers(lines: string[], modifiers: PrintModifier[], width: numb
   if (flavors.length > 0) {
     lines.push(clip("  SABORES PARA FRITAR:", width));
     for (const flavor of flavors) {
-      lines.push(...wrap(`    ${flavor.quantity}x ${flavor.name}`, width));
+      lines.push(...wrap(`    ${flavor.quantity * itemQuantity}x ${flavor.name}`, width));
     }
-    const total = flavors.reduce((sum, flavor) => sum + flavor.quantity, 0);
+    const total = flavors.reduce((sum, flavor) => sum + flavor.quantity * itemQuantity, 0);
     lines.push(clip(`  TOTAL PARA FRITAR: ${total}`, width));
   }
 
@@ -203,7 +203,7 @@ function itemLines(lines: string[], list: PrintPayload["items"], width: number, 
   for (const item of list) {
     const left = `${item.quantity}x ${item.name}`;
     lines.push(showPrice && preferences.show_prices && item.line_total_cents !== undefined ? pair(left, money(item.line_total_cents), width) : clip(left, width));
-    if (preferences.show_item_modifiers) printModifiers(lines, item.modifiers, width);
+    if (preferences.show_item_modifiers) printModifiers(lines, item.modifiers, width, item.quantity);
     if (preferences.show_item_notes && item.note) lines.push(...wrap(`  OBS: ${item.note}`, width));
   }
 }
