@@ -128,7 +128,7 @@ export class KitchenService {
 
     const [modifierResults, routeResults] = await Promise.all([
       Promise.all(chunks(itemIds).map((ids) => admin.from("order_item_modifiers")
-        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, created_at")
+        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, quantity, created_at")
         .eq("organization_id", context.organizationId)
         .eq("store_id", storeId)
         .in("order_item_id", ids)
@@ -147,7 +147,7 @@ export class KitchenService {
     const modifiersByItem = new Map<string, { name: string; groupName: string }[]>();
     for (const modifier of modifierRows) {
       const current = modifiersByItem.get(modifier.order_item_id) ?? [];
-      current.push({ name: modifier.modifier_name_snapshot, groupName: modifier.group_name_snapshot });
+      current.push({ name: Number(modifier.quantity ?? 1) > 1 ? `${modifier.quantity}x ${modifier.modifier_name_snapshot}` : modifier.modifier_name_snapshot, groupName: modifier.group_name_snapshot });
       modifiersByItem.set(modifier.order_item_id, current);
     }
 
@@ -231,7 +231,7 @@ export class KitchenService {
     const productIds = [...new Set(items.map((item) => item.product_id).filter((value): value is string => Boolean(value)))];
     const [modifierResult, routeResult] = await Promise.all([
       itemIds.length ? admin.from("order_item_modifiers")
-        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, created_at")
+        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, quantity, created_at")
         .eq("organization_id", context.organizationId).eq("store_id", storeId).in("order_item_id", itemIds).order("created_at")
         : Promise.resolve({ data: [], error: null }),
       productIds.length ? admin.from("product_production_stations")
@@ -245,7 +245,7 @@ export class KitchenService {
     const modifiersByItem = new Map<string, { name: string; groupName: string }[]>();
     for (const modifier of modifierResult.data ?? []) {
       const current = modifiersByItem.get(modifier.order_item_id) ?? [];
-      current.push({ name: modifier.modifier_name_snapshot, groupName: modifier.group_name_snapshot });
+      current.push({ name: Number(modifier.quantity ?? 1) > 1 ? `${modifier.quantity}x ${modifier.modifier_name_snapshot}` : modifier.modifier_name_snapshot, groupName: modifier.group_name_snapshot });
       modifiersByItem.set(modifier.order_item_id, current);
     }
 

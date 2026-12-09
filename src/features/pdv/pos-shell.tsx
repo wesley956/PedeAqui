@@ -63,6 +63,7 @@ function ProductConfigurator({ state, product, onChange, onCancel, onAdd }: { st
     const selected = [...state.modifierIds];
     if (delta < 0) { const index = selected.indexOf(modifierId); if (index >= 0) selected.splice(index, 1); }
     else {
+      if (group.selectionMode !== "quantity_per_option" && selected.includes(modifierId)) return;
       const groupIds = new Set(group.modifiers.map((modifier) => modifier.id));
       if (selected.filter((id) => groupIds.has(id)).length >= group.maxSelection || selected.length >= 40) return;
       selected.push(modifierId);
@@ -81,6 +82,7 @@ function ProductConfigurator({ state, product, onChange, onCancel, onAdd }: { st
           {group.modifiers.map((modifier) => {
             const count = state.modifierIds.filter((id) => id === modifier.id).length;
             const groupCount = state.modifierIds.filter((id) => group.modifiers.some((option) => option.id === id)).length;
+            if (group.selectionMode !== "quantity_per_option") return <label key={modifier.id} className={styles.modifierOption}><span className={styles.modifierLabel}><input type="checkbox" checked={count > 0} disabled={count === 0 && (groupCount >= group.maxSelection || state.modifierIds.length >= 40)} onChange={() => changeModifier(group.id, modifier.id, count ? -1 : 1)} /><span>{modifier.name}</span></span><strong>{modifier.priceCents > 0 ? `+ ${money(modifier.priceCents)}` : "Incluso"}</strong></label>;
             return <div key={modifier.id} className={styles.modifierOption}><span className={styles.modifierLabel}>{modifier.name}</span><strong>{modifier.priceCents > 0 ? `+ ${money(modifier.priceCents)}` : "Incluso"}</strong><div className={styles.qtyRow}><button type="button" className={styles.smallButton} aria-label={`Remover ${modifier.name}`} disabled={count === 0} onClick={() => changeModifier(group.id, modifier.id, -1)}>−</button><strong>{count}</strong><button type="button" className={styles.smallButton} aria-label={`Adicionar ${modifier.name}`} disabled={groupCount >= group.maxSelection || state.modifierIds.length >= 40} onClick={() => changeModifier(group.id, modifier.id, 1)}>+</button></div></div>;
           })}
         </div>)}

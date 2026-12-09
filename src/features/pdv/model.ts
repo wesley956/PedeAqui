@@ -2,7 +2,7 @@ export type PosPaymentMethod = "cash" | "pix" | "credit_card" | "debit_card";
 
 export type PosCategory = { id: string; name: string; sortOrder: number };
 export type PosModifier = { id: string; name: string; priceCents: number };
-export type PosModifierGroup = { id: string; name: string; minSelection: number; maxSelection: number; required: boolean; sortOrder: number; modifiers: PosModifier[] };
+export type PosModifierGroup = { id: string; name: string; selectionMode?: string; minSelection: number; maxSelection: number; required: boolean; sortOrder: number; modifiers: PosModifier[] };
 export type PosProduct = { imageUrl?: string | null; id: string; categoryId: string | null; name: string; description: string | null; sku: string | null; barcode: string | null; priceCents: number; modifierGroups: PosModifierGroup[] };
 export type PosCustomer = { id: string; name: string; phone: string | null; email: string | null; cashbackBalanceCents: number; loyaltyBalancePoints: number };
 export type PosPaymentMethodOption = { method: PosPaymentMethod; label: string };
@@ -32,7 +32,9 @@ export function validateModifierSelection(product: PosProduct, modifierIds: read
   for (const modifierId of modifierIds) if (!allowed.has(modifierId)) return { valid: false as const, message: "Adicional indisponível para este produto." };
   for (const group of product.modifierGroups) {
     const groupIds = new Set(group.modifiers.map((modifier) => modifier.id));
-    const selected = modifierIds.filter((id) => groupIds.has(id)).length;
+    const selectedIds = modifierIds.filter((id) => groupIds.has(id));
+    if (group.selectionMode !== "quantity_per_option" && new Set(selectedIds).size !== selectedIds.length) return { valid: false as const, message: `${group.name}: selecione cada opção apenas uma vez.` };
+    const selected = selectedIds.length;
     if (selected < group.minSelection) return { valid: false as const, message: `${group.name}: selecione pelo menos ${group.minSelection}.` };
     if (selected > group.maxSelection) return { valid: false as const, message: `${group.name}: selecione no máximo ${group.maxSelection}.` };
   }

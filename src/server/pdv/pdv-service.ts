@@ -62,7 +62,7 @@ export class PdvService {
       admin.from("categories").select("id, name, sort_order").eq("organization_id", context.organizationId).eq("store_id", storeId).eq("active", true).is("deleted_at", null).order("sort_order").order("name"),
       admin.from("products").select("id, category_id, name, description, sku, barcode, image_url, price_cents, promotional_price_cents").eq("organization_id", context.organizationId).eq("store_id", storeId).eq("active", true).eq("availability", "available").is("deleted_at", null).order("name"),
       admin.from("product_modifier_groups").select("product_id, modifier_group_id, sort_order").eq("organization_id", context.organizationId).eq("store_id", storeId).order("sort_order"),
-      admin.from("modifier_groups").select("id, name, min_selection, max_selection, required, sort_order").eq("organization_id", context.organizationId).eq("store_id", storeId).eq("active", true).is("deleted_at", null).order("sort_order"),
+      admin.from("modifier_groups").select("id, name, selection_mode, min_selection, max_selection, required, sort_order").eq("organization_id", context.organizationId).eq("store_id", storeId).eq("active", true).is("deleted_at", null).order("sort_order"),
       admin.from("modifiers").select("id, modifier_group_id, name, price_cents, sort_order").eq("organization_id", context.organizationId).eq("store_id", storeId).eq("active", true).is("deleted_at", null).order("sort_order"),
       StorePaymentMethodService.listForStore(context.organizationId, storeId),
       canViewCustomers(context),
@@ -88,7 +88,7 @@ export class PdvService {
     const groupsById = new Map<string, PosModifierGroup>();
     for (const row of groupsResult.data ?? []) {
       groupsById.set(row.id, {
-        id: row.id, name: row.name, minSelection: Number(row.min_selection), maxSelection: Number(row.max_selection), required: Boolean(row.required), sortOrder: Number(row.sort_order),
+        id: row.id, name: row.name, selectionMode: row.selection_mode, minSelection: Number(row.min_selection), maxSelection: Number(row.max_selection), required: Boolean(row.required), sortOrder: Number(row.sort_order),
         modifiers: (modifiersByGroup.get(row.id) ?? []).toSorted((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "pt-BR")).map(({ id, name, priceCents }) => ({ id, name, priceCents })),
       });
     }
