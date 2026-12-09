@@ -1,7 +1,7 @@
 name: PR1370 Release Safety
 on:
   push:
-    branches: [fix/pdv-repeat-modifiers-20261209]
+    branches: [ops/pr1370-production-verification-20261209]
     paths:
       - '.github/workflows/pr1370-release-safety.yml'
       - 'scripts/ops/pr1370-phase.json'
