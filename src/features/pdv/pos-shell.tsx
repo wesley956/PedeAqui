@@ -35,8 +35,8 @@ const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "
 function money(cents: number) { return currency.format(cents / 100); }
 
 function modifierLabels(product: PosProduct, ids: readonly string[]) {
-  const selected = new Set(ids); const labels: string[] = [];
-  for (const group of product.modifierGroups) for (const modifier of group.modifiers) if (selected.has(modifier.id)) labels.push(modifier.name);
+  const labels: string[] = [];
+  for (const group of product.modifierGroups) for (const modifier of group.modifiers) { const count = ids.filter((id) => id === modifier.id).length; if (count) labels.push(count > 1 ? `${count}x ${modifier.name}` : modifier.name); }
   return labels;
 }
 
@@ -58,13 +58,16 @@ function ProductConfigurator({ state, product, onChange, onCancel, onAdd }: { st
     return () => dialog.close();
   }, []);
   const unitPrice = projectedUnitPriceCents(product, state.modifierIds);
-  function toggleModifier(groupId: string, modifierId: string) {
-    const selected = new Set(state.modifierIds);
-    if (selected.has(modifierId)) { selected.delete(modifierId); onChange({ ...state, modifierIds: [...selected], error: null }); return; }
+  function changeModifier(groupId: string, modifierId: string, delta: number) {
     const group = product.modifierGroups.find((item) => item.id === groupId); if (!group) return;
-    let selectedInGroup = 0; for (const modifier of group.modifiers) if (selected.has(modifier.id)) selectedInGroup += 1;
-    if (selectedInGroup >= group.maxSelection) { onChange({ ...state, error: `${group.name}: máximo de ${group.maxSelection} seleção(ões).` }); return; }
-    selected.add(modifierId); onChange({ ...state, modifierIds: [...selected], error: null });
+    const selected = [...state.modifierIds];
+    if (delta < 0) { const index = selected.indexOf(modifierId); if (index >= 0) selected.splice(index, 1); }
+    else {
+      const groupIds = new Set(group.modifiers.map((modifier) => modifier.id));
+      if (selected.filter((id) => groupIds.has(id)).length >= group.maxSelection || selected.length >= 40) return;
+      selected.push(modifierId);
+    }
+    onChange({ ...state, modifierIds: selected, error: null });
   }
   return (
       <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="pdv-config-title" onCancel={(event) => { event.preventDefault(); onCancel(); }} onMouseDown={(event) => {
