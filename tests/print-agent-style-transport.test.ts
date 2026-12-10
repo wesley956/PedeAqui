@@ -7,10 +7,10 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({
   rpc,
   from: (table: string) => {
     const builder = {
-      select: () => builder, eq: () => builder, in: () => builder,
-      maybeSingle: async () => ({ data: null, error: null }),
+      abortSignal: () => builder, select: () => builder, eq: () => builder, in: () => builder,
+      maybeSingle: () => builder,
       then: (resolve: (value: unknown) => unknown) => Promise.resolve({
-        data: table === "printers" ? [{ id: "printer", name: "Caixa", connection_type: "system", connection_address: "Test", paper_width_mm: 80 }] : [],
+        data: table === "store_print_preferences" ? null : table === "printers" ? [{ id: "printer", name: "Caixa", connection_type: "system", connection_address: "Test", paper_width_mm: 80 }] : [],
         error: null,
       }).then(resolve),
     };

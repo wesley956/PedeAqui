@@ -92,7 +92,22 @@ async function completePickup(operator, customer, store, order) {
   const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
   async function advance(label, field, expected) {
-    await operator.getByRole("button", { name: label, exact: true }).click();
+    const button = operator.getByRole("button", { name: label, exact: true });
+    const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+    // Next can stream an upstream error after already sending HTTP 200. Retry only
+    // that explicit read failure; never retry a business action or hide a missing button.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const state = await Promise.race([
+        button.waitFor({ state: "visible" }).then(() => "ready"),
+        streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
+      ]);
+      if (state === "ready") break;
+      if (attempt === 2) throw new Error(`Operator page still shows an upstream error before ${label}`);
+      checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
+      await delay(750);
+      await openOperationPage(operator, new URL(operator.url()).pathname);
+    }
+    await button.click();
     let state;
     for (let attempt = 0; attempt < 25; attempt++) {
       state = await orderState();
