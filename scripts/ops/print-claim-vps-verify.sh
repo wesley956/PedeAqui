@@ -47,4 +47,7 @@ test -n "$rollback"
 test "$(docker inspect -f '{{.Image}}' "$rollback")" = "$(cat "$root/image-id")"
 printf '%s\n' "$rollback" > "$root/rollback-container"
 (cd "$root" && sha256sum -c SHA256SUMS >/dev/null)
+code=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' --data '{"limit":5}' https://www.pedeaqui.pp.ua/api/print-agent/claim)
+test "$code" = 401
+echo "PRINT_CLAIM_TIMEOUT_API_AUTH_OK $code"
 echo "PRINT_CLAIM_TIMEOUT_PRODUCTION_VERIFIED commit=$expected rollback_container=$rollback backup=$root"

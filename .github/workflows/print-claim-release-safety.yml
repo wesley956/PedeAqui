@@ -1,7 +1,7 @@
 name: Print Claim Release Safety
 on:
   push:
-    branches: [fix/print-claim-timeout-20261210]
+    branches: [ops/print-claim-timeout-verification-20261210]
     paths:
       - '.github/workflows/print-claim-release-safety.yml'
       - 'scripts/ops/print-claim-phase.json'
