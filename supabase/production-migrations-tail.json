@@ -572,6 +572,18 @@
     [
       "20261211222108",
       "whatsapp_stale_business_pause_recovery"
+    ],
+    [
+      "20261211223818",
+      "customer_requested_attention_snapshot"
+    ],
+    [
+      "20261211224046",
+      "customer_attention_unanswered_requests"
+    ],
+    [
+      "20261211225430",
+      "customer_attention_scoped_lookup"
     ]
   ]
 }
