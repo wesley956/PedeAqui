@@ -1,0 +1,36 @@
+name: Verify Human Attention 1373
+on:
+  push:
+    branches: [ops/verify-human-attention-1373-20261211]
+    paths:
+      - '.github/workflows/verify-human-attention-1373.yml'
+      - 'scripts/ops/pr1373-probe/**'
+permissions:
+  contents: read
+jobs:
+  read-only-production-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-vps
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare existing SSH connection
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+      - name: Verify deployed image and read-only attention snapshot
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          scp -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes scripts/ops/pr1373-probe/*.mjs "root@$VPS_HOST:/opt/pedeaqui/incoming/"
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' < scripts/ops/pr1373-probe/run.sh
+      - name: Remove runner credentials
+        if: always()
+        run: rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts
