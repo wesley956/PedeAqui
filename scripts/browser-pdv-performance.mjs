@@ -41,11 +41,11 @@ try {
     await page.getByRole('button',{name:'Produto 0',exact:false}).first().click();
     count=2;delay=500;
     await page.evaluate(()=>{for(let i=0;i<200;i++)window.conversationChanged();});
-    await page.getByText('2 clientes estão aguardando atendimento humano').waitFor({state:'attached'});
+    await page.getByText('2 solicitações de atendimento pendentes').waitFor({state:'attached'});
     assert.equal(await page.evaluate(()=>window.refreshes),0);assert.ok(requests<=3,`burst requests ${requests}`);assert.equal(maxActive,1);
     // A second burst while the first snapshot is pending must reconcile without overlaps.
     count=3;await page.evaluate(()=>window.conversationChanged());await page.waitForTimeout(300);await page.evaluate(()=>window.conversationChanged());
-    await page.getByText('3 clientes estão aguardando atendimento humano').waitFor({state:'attached'});
+    await page.getByText('3 solicitações de atendimento pendentes').waitFor({state:'attached'});
     assert.equal(maxActive,1);
     if(width<820)await page.getByRole('button',{name:/Venda ·/}).click();
     await page.locator('[data-pdv-panel="sale"]').getByText('Produto 0',{exact:true}).waitFor({state:process.env.PDV_BROWSER_DOM_ONLY ? 'attached' : 'visible'});
