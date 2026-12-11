@@ -15,6 +15,6 @@ export function isExplicitHumanAttentionRequest(body: string | null | undefined)
 export type CustomerAttentionCandidate = { id: string; request_body: string | null };
 
 export function customerAttentionSnapshot(candidates: CustomerAttentionCandidate[]) {
-  const pending = candidates.filter(row => isExplicitHumanAttentionRequest(row.request_body));
-  return { count: pending.length, firstConversationId: pending[0]?.id ?? null };
+  const pending = new Set(candidates.filter(row => isExplicitHumanAttentionRequest(row.request_body)).map(row => row.id));
+  return { count: pending.size, firstConversationId: pending.values().next().value ?? null };
 }

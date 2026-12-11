@@ -12,6 +12,7 @@ describe("real customer requests for a person", () => {
     expect(customerAttentionSnapshot([
       { id: "technical", request_body: "Onde vocês se localiza" },
       { id: "person-a", request_body: "3" },
+      { id: "person-a", request_body: "Quero falar com uma pessoa" },
       { id: "person-b", request_body: "Quero falar com atendente" },
     ])).toEqual({ count: 2, firstConversationId: "person-a" });
   });

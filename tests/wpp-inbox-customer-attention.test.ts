@@ -26,11 +26,11 @@ describe("#1155 customer-requested human attention", () => {
     expect(migration).toContain("human_attention_reason_code");
     expect(migration).toContain("conversation_request_human_attention_internal");
     expect(migration).toContain("conversations_clear_human_attention_request_trg");
-    const projection = read("supabase/sql/238_customer_requested_attention_snapshot.sql");
+    const projection = read("supabase/sql/239_customer_attention_unanswered_requests.sql");
     expect(alertService).toContain('conversation_customer_attention_candidates_internal');
     expect(projection).toContain("c.human_attention_requested_at is not null");
     expect(projection).toContain("c.human_attention_reason_code = 'explicit_handoff'");
-    expect(projection).toContain("reply.created_at >= c.human_attention_requested_at");
+    expect(projection).toContain("reply.created_at >= m.created_at");
   });
 
   it("marks explicit and benefit handoffs without turning technical pauses into customer alerts", () => {
