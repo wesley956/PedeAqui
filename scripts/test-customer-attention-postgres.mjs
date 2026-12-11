@@ -24,7 +24,7 @@ try{
     create table conversations(id uuid primary key,organization_id uuid,store_id uuid,status text default 'waiting_agent',assigned_user_id uuid,human_attention_requested_at timestamptz,human_attention_reason_code text);
     create table messages(id uuid default gen_random_uuid(),organization_id uuid,store_id uuid,conversation_id uuid,direction text,sender_type text,content_type text default 'text',body text,created_at timestamptz,delivery_status text,metadata jsonb default '{}');
     grant select on all tables in schema public to service_role;`);
-  const sql=await fs.readFile('supabase/sql/239_customer_attention_unanswered_requests.sql','utf8');
+  const sql=await fs.readFile('supabase/sql/240_customer_attention_scoped_lookup.sql','utf8');
   await db.query(sql);await db.query(sql);
   const seed=async(n,{reason='explicit_handoff',requested=true,status='waiting_agent',o=org,s=store,reply=null,replyStatus='sent',body='3',old=false}={})=>{
     await db.query("insert into conversations values($1,$2,$3,$4,null,case when $5 then now()-interval '1 hour'-case when $6 then interval '30 days' else interval '0 days' end else null end,$7)",[id(n),o,s,status,requested,old,reason]);

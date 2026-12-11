@@ -25,7 +25,7 @@ que o cliente pediu atendente. Pausas técnicas continuam visíveis na Inbox.
 
 Validação: 16 cenários de PostgreSQL local descartável em
 `scripts/test-customer-attention-postgres.mjs`; testes de linguagem, integração do
-serviço/API e fallback; suíte completa com 3.241 testes aprovados e 6 ignorados.
+serviço/API e fallback; suíte completa com 3.248 testes aprovados e 6 ignorados.
 Typecheck, ESLint e drift local aprovados.
 
 Publicação: aplicar a migration aditiva antes do aplicativo que chama a RPC nova.
@@ -36,3 +36,6 @@ Rollback: restaurar a imagem anterior com o procedimento existente da VPS.
 A função aditiva pode permanecer sem uso; removê-la somente depois de confirmar
 que nenhum aplicativo publicado ainda depende dela. Nenhuma conversa precisa ser
 restaurada ou modificada.
+
+A consulta final usa busca indexada por conversa pendente e prefiltragem simples de texto.
+Na medição em produção, o plano passou de 685 ms para 65,5 ms sem alterar o resultado.
