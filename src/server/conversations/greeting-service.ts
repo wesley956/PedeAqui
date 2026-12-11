@@ -35,6 +35,7 @@ import { createIntelligenceContext } from "@/server/intelligence/context";
 import { IntelligenceCatalogAdapter, type CatalogSearchResult } from "@/server/intelligence/catalog-adapter";
 import { catalogAvailabilityQuery } from "@/server/conversations/whatsapp-service-recovery";
 import { normalizeBotInput } from "@/server/conversations/bot-menu";
+import { isExplicitHumanAttentionRequest } from "@/server/conversations/human-attention-policy";
 
 type IngestResult = {
   conversation_id?: string;
@@ -503,12 +504,23 @@ export class ConversationGreetingService {
 
     if (intent === "handoff" || intent === "benefit_handoff") {
       await sendBotText(botContext, settings.handoff_message, responseKey);
-      await admin.rpc("conversation_request_human_attention_internal", {
-        p_conversation_id: conversation.id,
-        p_reason_code: intent === "benefit_handoff" ? "benefit_handoff" : "explicit_handoff",
-        p_reason: intent === "benefit_handoff" ? "Cliente contestou saldo ou benefício no WhatsApp" : "Cliente solicitou atendimento humano pelo menu do WhatsApp",
-        p_source: "bot",
-      });
+      if (intent === "benefit_handoff" || isExplicitHumanAttentionRequest(inbound.body)) {
+        await admin.rpc("conversation_request_human_attention_internal", {
+          p_conversation_id: conversation.id,
+          p_reason_code: intent === "benefit_handoff" ? "benefit_handoff" : "explicit_handoff",
+          p_reason: intent === "benefit_handoff" ? "Cliente contestou saldo ou benefício no WhatsApp" : "Cliente solicitou atendimento humano pelo menu do WhatsApp",
+          p_source: "bot",
+        });
+      } else {
+        await admin.rpc("conversation_transition_internal", {
+          p_conversation_id: conversation.id,
+          p_target_state: "waiting_agent",
+          p_assigned_user_id: null,
+          p_reason: "Robô não compreendeu a solicitação; revisão pela equipe",
+          p_actor_user_id: null,
+          p_source: "bot",
+        });
+      }
       await recordGrowthOperationalEvent({
         organizationId: conversation.organization_id,
         storeId: conversation.store_id,

@@ -3,6 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { customerAttentionSnapshot, type CustomerAttentionCandidate } from "@/server/conversations/human-attention-policy";
 
 function requireStoreId(storeId: string | null) {
   if (!storeId) throw new Error("Selecione uma unidade para acessar Conversas.");
@@ -25,20 +26,14 @@ export class HumanAttentionAlertService {
     if (expectedStoreId && expectedStoreId !== storeId) throw new Error("Store context changed");
     const admin = createAdminClient();
 
-    const { data, error, count } = await admin.from("conversations")
-      .select("id, last_message_at, opened_at", { count: "exact" })
-      .eq("organization_id", context.organizationId)
-      .eq("store_id", storeId)
-      .eq("status", "waiting_agent")
-      .order("last_message_at", { ascending: true, nullsFirst: false })
-      .order("opened_at", { ascending: true })
-      .limit(1);
+    const { data, error } = await admin.rpc("conversation_customer_attention_candidates_internal", {
+      p_organization_id: context.organizationId,
+      p_store_id: storeId,
+    });
 
     if (error) throw error;
 
-    return { storeId, alert: {
-      count: count ?? 0,
-      firstConversationId: data?.[0]?.id ?? null,
-    } };
+    if (!Array.isArray(data)) throw new Error("Resposta inválida ao conferir solicitações de atendimento.");
+    return { storeId, alert: customerAttentionSnapshot(data as CustomerAttentionCandidate[]) };
   }
 }
