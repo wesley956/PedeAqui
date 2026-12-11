@@ -70,8 +70,8 @@ describe("WhatsApp recovery integration", () => {
       ["eq", "organization_id", "organization"], ["eq", "store_id", "store"], ["eq", "conversation_id", "conversation"],
     ]));
   });
-  it("keeps a real request for a person explicitly signaled", async () => {
-    body = "Quero falar com uma pessoa";
+  it.each(["Quero falar com uma pessoa", "Quero atendimento humano", "Alguém pode me atender?"])("keeps a real request for a person explicitly signaled: %s", async request => {
+    body = request;
     await ConversationGreetingService.afterInbound(ingest, "test-request");
     expect(rpc).toHaveBeenCalledWith("conversation_request_human_attention_internal", expect.objectContaining({ p_conversation_id: "conversation", p_reason_code: "explicit_handoff" }));
   });
