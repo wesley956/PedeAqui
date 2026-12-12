@@ -114,7 +114,8 @@ function observeTransitions(operator, store, order, transitions) {
       }
       await delay(400);
     }
-    assert.equal(state[field], expected, `${label} did not persist ${field}`);
+    const feedback = await operator.getByRole("alert").allTextContents();
+    assert.equal(state[field], expected, `${label} did not persist ${field}. ${feedback.join(" | ")}`);
   }
 
   return { advance, orderState };
@@ -305,6 +306,11 @@ try {
   await recipient.reload();
   await step.getByText("Saiu para entrega", { exact: true }).first().waitFor();
   await openOperationPage(operator, detail);
+  operator.once("dialog", async dialog => {
+    assert.equal(dialog.type(), "confirm");
+    assert.match(dialog.message(), /recebeu o pagamento/);
+    await dialog.accept();
+  });
   await advance("Receber e finalizar", "order_status", "completed");
   assert.deepEqual(await orderState(), {
     order_status: "completed", production_status: "ready", fulfillment_status: "delivered", payment_status: "paid",
