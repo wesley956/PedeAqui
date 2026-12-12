@@ -3,7 +3,7 @@ import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { Input, MoneyInput } from "@/components/ui/form-controls";
 import { SemanticStatus } from "@/components/ui/status";
 import { ResilientMutationForm } from "@/features/catalog/resilient-mutation-form";
-import { removePromotionAction, savePromotionAction } from "@/features/promotions/actions";
+import { removePromotionAction, savePromotionAction, updatePromotionDetailsAction, updatePromotionItemAction } from "@/features/promotions/actions";
 import { ProductService } from "@/server/catalog/product-service";
 import { PromotionService } from "@/server/promotions/promotion-service";
 import { CatalogRow, CatalogSectionHeader } from "@/features/catalog/catalog-list";
@@ -143,6 +143,14 @@ export default async function PromotionsPage() {
                   <span className={styles.metaChip}>Em sobreposição, vale o menor preço ativo</span>
                 </div>
               </>}
+              editLabel={`Editar promoção ${name}`}
+              editor={<ResilientMutationForm action={updatePromotionDetailsAction} successReset={false} className={styles.editBody}>
+                <input type="hidden" name="promotionGroupId" value={groupId} />
+                <Input id={`campaign-name-${groupId}`} label="Nome da promoção" name="campaignName" maxLength={80} defaultValue={first.campaign_name ?? ""} />
+                <Input id={`campaign-label-${groupId}`} label="Texto curto da campanha" name="label" maxLength={48} defaultValue={first.label ?? ""} />
+                <label className={styles.promotionActiveToggle}><input type="checkbox" name="active" defaultChecked={active} /> Promoção ativa</label>
+                <Button type="submit">Salvar promoção</Button>
+              </ResilientMutationForm>}
               menuLabel={`Ações da promoção ${name}`}
               menu={
                 <ResilientMutationForm action={removePromotionAction} successReset={false} className={styles.menuForm}>
@@ -171,6 +179,28 @@ export default async function PromotionsPage() {
                   {product ? <span className={styles.promotionOldPrice}>{money(product.price_cents)}</span> : null}
                   <strong>{money(promotion.promotional_price_cents)}</strong>
                 </span>}
+                editLabel={product ? `Editar programação de ${product.name}` : undefined}
+                editor={product ? <ResilientMutationForm action={updatePromotionItemAction} successReset={false} className={styles.editBody}>
+                  <input type="hidden" name="promotionId" value={promotion.id} />
+                  <input type="hidden" name="revision" value={promotion.updated_at} />
+                  <MoneyInput id={`edit-price-${promotion.id}`} label="Preço promocional" name="price" defaultValue={(promotion.promotional_price_cents / 100).toFixed(2).replace(".", ",")} required />
+                  <fieldset className={styles.promotionDays}>
+                    <legend>Dias da promoção</legend>
+                    <div className={styles.dayChips}>
+                      {days.map(([value, label]) => <label key={value} className={styles.dayChip}>
+                        <input type="checkbox" name="weekday" value={value} defaultChecked={promotion.weekdays.includes(value)} />
+                        <span>{label}</span>
+                      </label>)}
+                    </div>
+                  </fieldset>
+                  <div className={styles.formGrid}>
+                    <Input id={`edit-start-date-${promotion.id}`} label="Começa em" type="date" name="startsOn" defaultValue={promotion.starts_on ?? ""} />
+                    <Input id={`edit-end-date-${promotion.id}`} label="Termina em" type="date" name="endsOn" defaultValue={promotion.ends_on ?? ""} />
+                    <Input id={`edit-start-time-${promotion.id}`} label="Horário inicial" type="time" name="startsAt" defaultValue={time(promotion.starts_at)} />
+                    <Input id={`edit-end-time-${promotion.id}`} label="Horário final" type="time" name="endsAt" defaultValue={time(promotion.ends_at)} />
+                  </div>
+                  <Button type="submit">Salvar programação</Button>
+                </ResilientMutationForm> : undefined}
               />;
             })}</div>
           </div>
