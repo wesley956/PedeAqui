@@ -49,6 +49,8 @@ psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/2
 # The checkout calls the production overload with p_channel. The same delta
 # is replayed by the disposable concurrency workflow.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260915155500_int11_order_creation_channel.sql" >/dev/null
+# Manual dispatch runs as service_role and calls the private module resolver.
+psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260903013000_manual_delivery_private_execution_grant.sql" >/dev/null
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_public_fixture.sql" >/dev/null
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_subscription_activation.sql" >/dev/null
 # Notify PostgREST after replaying the schema through SQL rather than the CLI.
