@@ -472,7 +472,23 @@ try {
   const operator = await pageFor(browser, {
     viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
   });
+  const printingScope = { organization_id: store.organization_id, store_id: store.id };
+  const printer = await read(admin.from("printers").insert({
+    ...printingScope, name: "Impressora descartável", connection_type: "system", status: "offline",
+  }).select("id").single());
+  const printJob = await read(admin.from("print_jobs").insert({
+    ...printingScope, order_id: orders[0].id, printer_id: printer.id, document_type: "kitchen",
+    template_key: "kitchen", status: "failed", attempts: 5, failed_at: new Date().toISOString(),
+    idempotency_key: `browser-failed-print-${orders[0].id}`, last_error: "Simulated printer failure",
+  }).select("id").single());
+  await openOperationPage(operator, `/pedidos/${orders[0].id}`);
+  await operator.getByText("Impressões (1)", { exact: true }).click();
+  await operator.getByText(/Falha ao imprimir\. Verifique o agente/).waitFor();
   await completePickup(operator, customer, store, orders[0]);
+  const printState = await read(admin.from("print_jobs").select("status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", printJob.id).single());
+  assert.equal(printState.status, "failed");
+  checks.orderCompletedWithFailedPrint = true;
   checks.firstPickupOrderCompletedAndTracked = true;
   const scope = { organization_id: store.organization_id, store_id: store.id };
   await read(admin.from("store_delivery_settings").upsert({
