@@ -193,7 +193,18 @@ async function verifyReturningCustomer(customer, store, pickupOrderId) {
   // The quantity action saves the current shopper identity into the new checkout session.
   await customer.getByRole("button", { name: `Aumentar ${productName}` }).click();
   const addresses = customer.getByRole("radiogroup", { name: "Endereços salvos" });
-  await addresses.getByText(/Rua da Casa, 12/).waitFor();
+  try {
+    await addresses.getByText(/Rua da Casa, 12/).waitFor({ timeout: 10000 });
+  } catch (error) {
+    const sessions = await read(admin.from("checkout_sessions").select("customer_id,fulfillment_type")
+      .eq("store_id", store.id).order("updated_at", { ascending: false }).limit(1));
+    const fields = await customer.locator('input[name="fulfillmentType"],input[name="phone"]').evaluateAll(inputs =>
+      inputs.map(input => [input.name, input.name === "phone" ? input.value.length : input.value]));
+    throw new Error(JSON.stringify({ path: new URL(customer.url()).pathname, fields,
+      matchingCustomer: sessions[0]?.customer_id === pickup.customer_id, mode: sessions[0]?.fulfillment_type,
+      addressChoices: await addresses.getByRole("radio").count(),
+      errors: await customer.getByRole("alert").allTextContents() }), { cause: error });
+  }
   const workAddress = addresses.getByRole("radio", { name: /Trabalho de teste/ });
   await workAddress.check();
   await customer.locator('input[name="paymentMethod"][value="cash"]').check();
