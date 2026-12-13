@@ -15,7 +15,9 @@ import {
   type ModulePreset,
 } from "@/modules/module-catalog";
 import { resolveAllModuleAvailability, type ModuleAvailability } from "@/modules/module-access";
+import { authorize } from "@/server/access/authorize";
 import { getAccessContext, type AccessContext } from "@/server/access/context";
+import type { PermissionKey } from "@/server/access/permissions";
 import { PermissionSnapshotService } from "@/server/access/permission-snapshot-service";
 
 export type StoreModuleSnapshot = {
@@ -167,5 +169,11 @@ export class ModuleAccessService {
     const result = await this.inspect(moduleKey, existingContext);
     if (!result.module.available) throw new ModuleUnavailableError(moduleKey, result.module.reason);
     return result.snapshot;
+  }
+
+  static async requireWithPermission(moduleKey: ModuleKey, permission: PermissionKey) {
+    const context = await authorize(permission);
+    await this.require(moduleKey, context);
+    return context;
   }
 }

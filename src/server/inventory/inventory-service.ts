@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
 import { costInputToMicrosPerBaseUnit, parseInventoryQuantity, type InventoryBaseUnit } from "@/server/inventory/values";
 
@@ -22,7 +23,7 @@ async function can(permission: PermissionKey, context: Awaited<ReturnType<typeof
 
 export class InventoryService {
   static async load() {
-    const context = await authorize(PERMISSIONS.INVENTORY_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_VIEW);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const [configsResult, allItemsResult, balancesResult, movementsResult, storesResult, canManage, canAdjust] = await Promise.all([
@@ -46,7 +47,7 @@ export class InventoryService {
   }
 
   static async createItem(input: { name: string; sku?: string | null; baseUnit: InventoryBaseUnit; minimumQuantity: string; allowNegative: boolean; costInput?: string }) {
-    const context = await authorize(PERMISSIONS.INVENTORY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_MANAGE);
     const storeId = requireStore(context.storeId);
     const unit = baseUnit.parse(input.baseUnit);
     const minimum = parseInventoryQuantity(input.minimumQuantity, { allowZero: true });
@@ -62,7 +63,7 @@ export class InventoryService {
   }
 
   static async enableItem(inventoryItemId: string, minimumQuantity: string, allowNegative: boolean) {
-    const context = await authorize(PERMISSIONS.INVENTORY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_MANAGE);
     const storeId = requireStore(context.storeId);
     const itemId = uuid.parse(inventoryItemId);
     const minimum = parseInventoryQuantity(minimumQuantity, { allowZero: true });
@@ -76,7 +77,7 @@ export class InventoryService {
   }
 
   static async updateStoreItem(input: { inventoryItemId: string; active: boolean; minimumQuantity: string; allowNegative: boolean; costInput?: string; baseUnit: InventoryBaseUnit }) {
-    const context = await authorize(PERMISSIONS.INVENTORY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_MANAGE);
     const storeId = requireStore(context.storeId);
     const itemId = uuid.parse(input.inventoryItemId);
     const unit = baseUnit.parse(input.baseUnit);
@@ -92,7 +93,7 @@ export class InventoryService {
   }
 
   static async manualMovement(input: { inventoryItemId: string; movementType: string; quantity: string; costInput?: string; baseUnit: InventoryBaseUnit; reason?: string | null; idempotencyKey?: string }) {
-    const context = await authorize(PERMISSIONS.INVENTORY_ADJUST);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_ADJUST);
     const storeId = requireStore(context.storeId);
     const itemId = uuid.parse(input.inventoryItemId);
     const type = manualType.parse(input.movementType);
@@ -111,7 +112,7 @@ export class InventoryService {
   }
 
   static async transfer(input: { targetStoreId: string; inventoryItemId: string; quantity: string; reason: string; idempotencyKey?: string }) {
-    const context = await authorize(PERMISSIONS.INVENTORY_ADJUST);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_ADJUST);
     const sourceStoreId = requireStore(context.storeId);
     const targetStoreId = uuid.parse(input.targetStoreId);
     const itemId = uuid.parse(input.inventoryItemId);
@@ -130,7 +131,7 @@ export class InventoryService {
   }
 
   static async reconcile(input: { inventoryItemId: string; countedQuantity: string; reason: string; idempotencyKey?: string }) {
-    const context = await authorize(PERMISSIONS.INVENTORY_ADJUST);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.INVENTORY_ADJUST);
     const storeId = requireStore(context.storeId);
     const itemId = uuid.parse(input.inventoryItemId);
     const counted = parseInventoryQuantity(input.countedQuantity, { allowZero: true });
