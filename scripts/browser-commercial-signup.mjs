@@ -206,6 +206,43 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   await customer.context().close();
 }
 
+async function verifyRepeatedOptions(browser, store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const product = await read(admin.from("products").select("id").eq("organization_id", store.organization_id)
+    .eq("store_id", store.id).eq("name", productName).single());
+  const group = await read(admin.from("modifier_groups").insert({
+    ...scope, name: "Extras de homologação", min_selection: 2, max_selection: 3, required: true,
+    selection_mode: "quantity_per_option",
+  }).select("id").single());
+  await read(admin.from("modifiers").insert([
+    { ...scope, modifier_group_id: group.id, name: "Queijo de teste", price_cents: 200 },
+    { ...scope, modifier_group_id: group.id, name: "Molho de teste", price_cents: 100 },
+  ]));
+  await read(admin.from("product_modifier_groups").insert({ ...scope, product_id: product.id, modifier_group_id: group.id }));
+  const customer = await pageFor(browser);
+  await customer.goto(`${app}/m/${store.slug}/produto/${product.id}`);
+  const cheese = customer.getByRole("button", { name: "Adicionar uma unidade de Queijo de teste" });
+  const sauce = customer.getByRole("button", { name: "Adicionar uma unidade de Molho de teste" });
+  const submit = customer.locator('[aria-label="Quantidade e adicionar"] button[type="submit"]');
+  await cheese.click();
+  await submit.click();
+  assert.equal(await customer.locator("fieldset input:invalid").count(), 1);
+  await cheese.click();
+  assert.equal(await customer.locator("fieldset input:invalid").count(), 0);
+  await sauce.click();
+  assert.ok(await cheese.isDisabled());
+  assert.ok(await sauce.isDisabled());
+  await submit.click();
+  await customer.waitForURL(url => !url.pathname.endsWith(`/produto/${product.id}`));
+  await customer.goto(`${app}/m/${store.slug}/carrinho`);
+  const item = customer.locator("article").filter({ hasText: productName });
+  await item.getByText(/2x Queijo de teste/).waitFor();
+  await item.getByText(/Molho de teste/).waitFor();
+  assert.match(await customer.locator('[aria-label="Continuar pedido"] strong').innerText(), /R\$\s*30,00/);
+  checks.repeatedOptionsAndLimits = true;
+  await customer.context().close();
+}
+
 async function verifyReturningCustomer(customer, store, pickupOrderId) {
   const pickup = await read(admin.from("orders").select("customer_id")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", pickupOrderId).single());
@@ -487,6 +524,7 @@ try {
   await verifyCardOrderExit(browser, operator, store, "canceled");
   checks.cardOrderExitsTracked = true;
   await verifyReturningCustomer(customer, store, orders[0].id);
+  await verifyRepeatedOptions(browser, store);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
