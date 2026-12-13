@@ -172,6 +172,47 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   await customer.context().close();
 }
 
+async function verifyReturningCustomer(customer, store, pickupOrderId) {
+  const pickup = await read(admin.from("orders").select("customer_id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", pickupOrderId).single());
+  assert.ok(pickup.customer_id);
+  const locations = [
+    { label: "Casa de teste", street: "Rua da Casa", number: "12", is_default: true },
+    { label: "Trabalho de teste", street: "Rua do Trabalho", number: "34", is_default: false },
+  ];
+  await read(admin.from("customer_addresses").insert(locations.map(address => ({
+    ...address, organization_id: store.organization_id, customer_id: pickup.customer_id,
+    city: "São Paulo", state: "SP", district: "Centro", postal_code: "01001000",
+  }))));
+  await customer.goto(`${app}/m/${store.slug}`);
+  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await customer.getByText(/Que bom te ver de novo/).waitFor();
+  assert.equal(await customer.locator('input[name="name"]').inputValue(), "Cliente Homologação");
+  await customer.getByRole("button", { name: /^Entrega/ }).click();
+  // The quantity action saves the current shopper identity into the new checkout session.
+  await customer.getByRole("button", { name: `Aumentar ${productName}` }).click();
+  const addresses = customer.getByRole("radiogroup", { name: "Endereços salvos" });
+  await addresses.getByText(/Rua da Casa, 12/).waitFor();
+  const workAddress = addresses.getByRole("radio", { name: /Trabalho de teste/ });
+  await workAddress.check();
+  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  await workAddress.check();
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const order = await read(admin.from("orders")
+    .select("customer_id,address_street_snapshot,address_number_snapshot,delivery_fee_cents,total_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id)
+    .eq("customer_id", pickup.customer_id).eq("fulfillment_type", "delivery").single());
+  assert.equal(order.address_street_snapshot, "Rua do Trabalho");
+  assert.equal(order.address_number_snapshot, "34");
+  assert.equal(Number(order.delivery_fee_cents), 700);
+  assert.equal(Number(order.total_cents), 5700);
+  checks.returningCustomerUsedSecondAddress = true;
+}
+
 async function completePickup(operator, customer, store, order) {
   const detailPath = `/pedidos/${order.id}`;
   const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
@@ -399,6 +440,7 @@ try {
   await verifyCardOrderExit(browser, operator, store, "rejected");
   await verifyCardOrderExit(browser, operator, store, "canceled");
   checks.cardOrderExitsTracked = true;
+  await verifyReturningCustomer(customer, store, orders[0].id);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
