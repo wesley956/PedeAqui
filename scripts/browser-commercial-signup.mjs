@@ -421,6 +421,13 @@ try {
     await owner.context().route("**/*", allowFixtureRequest);
   }
   checks.emailConfirmed = true;
+  const signups = await read(admin.auth.admin.listUsers({ page: 1, perPage: 1000 }));
+  const registrant = signups.users.find(user => user.email === email);
+  assert.ok(registrant, "The disposable signup exists");
+  assert.deepEqual(registrant.user_metadata.signup_attribution, {
+    utm_source: "instagram", utm_medium: "paid_social", utm_campaign: "homologacao",
+  });
+  checks.instagramAttributionPersisted = true;
 
   await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
@@ -541,7 +548,9 @@ try {
     idempotency_key: `browser-failed-print-${orders[0].id}`, last_error: "Simulated printer failure",
   }).select("id").single());
   await openOperationPage(operator, `/pedidos/${orders[0].id}`);
-  await operator.getByText("Impressões (1)", { exact: true }).click();
+  const printDetails = operator.getByText("Impressões (1)", { exact: true });
+  await waitForOperatorControl(operator, printDetails, "Impressões");
+  await printDetails.click();
   await operator.getByText(/Falha ao imprimir\. Verifique o agente/).waitFor();
   await completePickup(operator, customer, store, orders[0]);
   const printState = await read(admin.from("print_jobs").select("status")
