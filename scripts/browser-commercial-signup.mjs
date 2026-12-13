@@ -582,6 +582,10 @@ try {
   const deliveredHistory = operator.locator("article").filter({ hasText: "Cliente Entrega" });
   await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
   await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
+  const evidence = "artifacts/browser-homologation";
+  await mkdir(evidence, { recursive: true });
+  await recipient.screenshot({ path: `${evidence}/commercial-customer-mobile-delivered.png`, fullPage: true });
+  await operator.screenshot({ path: `${evidence}/commercial-operator-desktop-history.png`, fullPage: true });
   checks.deliveryCompletedAndTracked = true;
   await read(admin.from("store_payment_methods").upsert(
     ["debit_card", "credit_card"].map(method => ({ ...scope, method, enabled: true })),
