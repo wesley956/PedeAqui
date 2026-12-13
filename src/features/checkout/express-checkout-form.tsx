@@ -381,7 +381,7 @@ function ConfirmButton({ label, accessibleName, total, disabled }: { label: stri
 
 function ItemButton({ value, label, disabled, children }: { value: string; label: string; disabled?: boolean; children: ReactNode }) {
   const { pending } = useFormStatus();
-  return <button type="submit" name="itemAction" value={value} formAction={expressItemAction} formNoValidate aria-label={label} disabled={disabled || pending}>{children}</button>;
+  return <button type="submit" formAction={expressItemAction.bind(null, value)} formNoValidate aria-label={label} disabled={disabled || pending}>{children}</button>;
 }
 
 function ActionButton({ action, className, children }: { action: (formData: FormData) => Promise<void>; className?: string; children: ReactNode }) {

@@ -80,7 +80,7 @@ describe("express checkout UI", () => {
 
   it("lets the customer change item quantities without leaving the checkout", () => {
     // − / + no próprio checkout: guarda o que já foi preenchido e volta para o checkout.
-    expect(form).toContain('formAction={expressItemAction} formNoValidate');
+    expect(form).toContain('formAction={expressItemAction.bind(null, value)} formNoValidate');
     expect(expressActions).toContain('next.set("returnTo", "checkout")');
     expect(expressActions).toContain("await updateCartQuantityAction(next)");
     expect(expressActions).toContain("if (kind === \"remove\") await removeCartItemAction(next)");

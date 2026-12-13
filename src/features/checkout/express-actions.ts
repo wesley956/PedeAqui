@@ -116,9 +116,9 @@ export async function submitExpressCheckoutAction(formData: FormData) {
 }
 
 /** − / + / remover item no topo do checkout, guardando antes o que o cliente já preencheu. */
-export async function expressItemAction(formData: FormData) {
+export async function expressItemAction(itemAction: string, formData: FormData) {
   const { storeSlug } = await saveParts(formData, "draft");
-  const [kind, itemId, quantity] = text(formData, "itemAction").split(":");
+  const [kind, itemId, quantity] = itemAction.split(":");
   const next = new FormData();
   next.set("storeSlug", storeSlug);
   next.set("itemId", itemId ?? "");
