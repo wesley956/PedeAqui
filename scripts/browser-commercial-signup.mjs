@@ -73,6 +73,36 @@ async function pageFor(browser, options = devices["Pixel 7"]) {
   return context.newPage();
 }
 
+async function verifySoldOutCart(browser, store) {
+  const shopper = await pageFor(browser);
+  const product = await read(admin.from("products").select("id,availability")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
+  const setAvailability = availability => read(admin.from("products").update({ availability })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
+  await shopper.goto(`${app}/m/${store.slug}`);
+  await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
+  const cartPath = `${app}/m/${store.slug}/carrinho`;
+  await shopper.goto(cartPath);
+  const line = shopper.locator("article").filter({ hasText: productName });
+  await line.waitFor();
+  await setAvailability("sold_out");
+  try {
+    await shopper.reload();
+    await line.getByText("INDISPONÍVEL", { exact: true }).waitFor();
+    await shopper.getByText("Corrija o carrinho para continuar", { exact: true }).waitFor();
+    assert.equal(await shopper.getByRole("link", { name: /Continuar →/ }).count(), 0);
+    const total = shopper.locator('[aria-label="Continuar pedido"] strong');
+    assert.match(await total.innerText(), /R\$\s*0,00/);
+    await line.getByRole("button", { name: "Remover" }).click();
+    await shopper.getByRole("heading", { name: "Seu carrinho está vazio" }).waitFor();
+    checks.soldOutItemExcludedAndRemoved = true;
+  } finally {
+    await setAvailability(product.availability);
+    await shopper.context().close();
+  }
+}
+
 async function openOperationPage(page, pathname) {
   let response;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -273,6 +303,7 @@ try {
   await owner.getByRole("button", { name: "Salvar produto" }).click();
   await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
   await preparePickup(store);
+  await verifySoldOutCart(browser, store);
 
   const customer = await pageFor(browser);
   await customer.goto(`${app}/m/${store.slug}`);
