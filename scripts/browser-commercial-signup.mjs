@@ -84,11 +84,7 @@ async function openOperationPage(page, pathname) {
   assert.equal(new URL(page.url()).pathname, pathname, "Operator session did not reach the requested page");
 }
 
-async function completePickup(operator, customer, store, order) {
-  const detailPath = `/pedidos/${order.id}`;
-  const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
-  await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
-
+function observeTransitions(operator, store, order, transitions) {
   const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
   async function advance(label, field, expected) {
@@ -112,14 +108,25 @@ async function completePickup(operator, customer, store, order) {
     for (let attempt = 0; attempt < 25; attempt++) {
       state = await orderState();
       if (state[field] === expected) {
-        checks.pickupTransitions ??= {};
-        checks.pickupTransitions[expected] = true;
+        checks[transitions] ??= {};
+        checks[transitions][expected] = true;
         return;
       }
       await delay(400);
     }
-    assert.equal(state[field], expected, `${label} did not persist ${field}`);
+    const feedback = await operator.getByRole("alert").allTextContents();
+    assert.equal(state[field], expected, `${label} did not persist ${field}. ${feedback.join(" | ")}`);
   }
+
+  return { advance, orderState };
+}
+
+async function completePickup(operator, customer, store, order) {
+  const detailPath = `/pedidos/${order.id}`;
+  const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
+
+  const { advance, orderState } = observeTransitions(operator, store, order, "pickupTransitions");
 
   for (const [label, field, expected] of [
     ["Aceitar pedido", "order_status", "confirmed"],
@@ -246,6 +253,75 @@ try {
   });
   await completePickup(operator, customer, store, orders[0]);
   checks.firstPickupOrderCompletedAndTracked = true;
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  await read(admin.from("store_delivery_settings").upsert({
+    ...scope, enabled: true, fee_mode: "neighborhood", require_neighborhood_match: true,
+  }, { onConflict: "store_id" }));
+  await read(admin.from("delivery_neighborhoods").insert({
+    ...scope, neighborhood_name: "Centro", neighborhood_key: "centro|sao-paulo|sp",
+    city: "São Paulo", state: "SP", fee_cents: 700, active: true,
+  }));
+  await read(admin.from("store_menu_settings").update({ allow_delivery: true })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id));
+  await read(admin.from("store_operational_settings").upsert({
+    ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
+  }, { onConflict: "store_id" }));
+  const recipient = await pageFor(browser);
+  await recipient.goto(`${app}/m/${store.slug}`);
+  await recipient.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await recipient.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await recipient.getByRole("button", { name: /^Entrega/ }).click();
+  await recipient.locator('input[name="phone"]').fill("11988888888");
+  await recipient.locator('input[name="name"]').fill("Cliente Entrega");
+  const district = recipient.getByRole("searchbox", { name: "Buscar bairro atendido" });
+  await district.fill("Bairro inexistente");
+  await recipient.getByText(/Ainda não entregamos nesse bairro/).waitFor();
+  await district.fill("Centro");
+  await recipient.getByRole("option", { name: /Centro.*7,00/ }).click();
+  await recipient.locator('input[name="street"]').fill("Rua de homologação");
+  await recipient.locator('input[name="number"]').fill("42");
+  await recipient.locator('input[name="paymentMethod"][value="cash"]').check();
+  await recipient.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await recipient.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  await recipient.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await recipient.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const delivery = await read(admin.from("orders").select("id,delivery_fee_cents,total_cents,payment_method_snapshot")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
+  assert.equal(Number(delivery.delivery_fee_cents), 700);
+  assert.equal(Number(delivery.total_cents), 3200);
+  assert.equal(delivery.payment_method_snapshot, "cash");
+  checks.deliveryOrderWithNeighborhoodFee = true;
+  const detail = `/pedidos/${delivery.id}`;
+  const { advance, orderState } = observeTransitions(operator, store, delivery, "deliveryTransitions");
+  for (const [label, field, expected] of [
+    ["Aceitar pedido", "order_status", "confirmed"],
+    ["Iniciar produção", "production_status", "preparing"],
+    ["Marcar pronto", "production_status", "ready"],
+    ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
+  ]) {
+    await openOperationPage(operator, detail);
+    await advance(label, field, expected);
+  }
+  const step = recipient.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await recipient.reload();
+  await step.getByText("Saiu para entrega", { exact: true }).first().waitFor();
+  await openOperationPage(operator, detail);
+  operator.once("dialog", async dialog => {
+    assert.equal(dialog.type(), "confirm");
+    assert.match(dialog.message(), /recebeu o pagamento/);
+    await dialog.accept();
+  });
+  await advance("Receber e finalizar", "order_status", "completed");
+  assert.deepEqual(await orderState(), {
+    order_status: "completed", production_status: "ready", fulfillment_status: "delivered", payment_status: "paid",
+  });
+  await recipient.reload();
+  await step.getByText("Entregue", { exact: true }).first().waitFor();
+  await openOperationPage(operator, "/pedidos/historico");
+  const deliveredHistory = operator.locator("article").filter({ hasText: "Cliente Entrega" });
+  await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
+  await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
+  checks.deliveryCompletedAndTracked = true;
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
