@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { StorePaymentMethodService } from "@/server/payments/store-payment-method-service";
 import { posSaleSchema, type PosSaleInput } from "@/server/pdv/schemas";
 import type {
@@ -42,6 +43,12 @@ function requireStoreId(storeId: string | null) {
   return storeId;
 }
 
+async function authorizePdv() {
+  const context = await authorize(PERMISSIONS.ORDERS_CREATE);
+  await ModuleAccessService.require("pdv", context);
+  return context;
+}
+
 async function canViewCustomers(context: Awaited<ReturnType<typeof authorize>>) {
   try {
     await authorize(PERMISSIONS.CUSTOMERS_VIEW, context);
@@ -54,7 +61,7 @@ async function canViewCustomers(context: Awaited<ReturnType<typeof authorize>>) 
 
 export class PdvService {
   static async load() {
-    const context = await authorize(PERMISSIONS.ORDERS_CREATE);
+    const context = await authorizePdv();
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
 
@@ -131,7 +138,7 @@ export class PdvService {
 
   static async searchCustomers(rawQuery: string): Promise<PosCustomer[]> {
     const query = customerSearchSchema.parse(rawQuery);
-    const context = await authorize(PERMISSIONS.ORDERS_CREATE);
+    const context = await authorizePdv();
     await authorize(PERMISSIONS.CUSTOMERS_VIEW, context);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
@@ -164,7 +171,7 @@ export class PdvService {
   static async createSale(input: PosSaleInput, idempotencyKey: string) {
     const values = posSaleSchema.parse(input);
     const safeKey = idempotencySchema.parse(idempotencyKey);
-    const context = await authorize(PERMISSIONS.ORDERS_CREATE);
+    const context = await authorizePdv();
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
 
