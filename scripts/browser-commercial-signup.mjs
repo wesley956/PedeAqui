@@ -375,6 +375,13 @@ try {
     await owner.context().route("**/*", allowFixtureRequest);
   }
   checks.emailConfirmed = true;
+  const signups = await read(admin.auth.admin.listUsers({ page: 1, perPage: 1000 }));
+  const registrant = signups.users.find(user => user.email === email);
+  assert.ok(registrant, "The disposable signup exists");
+  assert.deepEqual(registrant.user_metadata.signup_attribution, {
+    utm_source: "instagram", utm_medium: "paid_social", utm_campaign: "homologacao",
+  });
+  checks.instagramAttributionPersisted = true;
 
   await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
