@@ -3,8 +3,8 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { AuditService } from "@/server/audit/audit-service";
 import { EventService } from "@/server/events/event-service";
 import { loadDiningCatalog } from "@/server/dining/catalog";
@@ -39,7 +39,7 @@ function requireStoreId(storeId: string | null) {
 }
 
 async function requireScopedTable(permission: typeof PERMISSIONS.DINING_VIEW | typeof PERMISSIONS.DINING_MANAGE | typeof PERMISSIONS.DINING_ORDER | typeof PERMISSIONS.DINING_SETTLE, tableId: string) {
-  const context = await authorize(permission);
+  const context = await ModuleAccessService.requireWithPermission("dining", permission);
   const storeId = requireStoreId(context.storeId);
   const admin = createAdminClient();
   const { data, error } = await admin.from("tables").select("*")
@@ -50,7 +50,7 @@ async function requireScopedTable(permission: typeof PERMISSIONS.DINING_VIEW | t
 }
 
 async function requireScopedTab(permission: typeof PERMISSIONS.DINING_VIEW | typeof PERMISSIONS.DINING_MANAGE | typeof PERMISSIONS.DINING_ORDER | typeof PERMISSIONS.DINING_SETTLE, tabId: string) {
-  const context = await authorize(permission);
+  const context = await ModuleAccessService.requireWithPermission("dining", permission);
   const storeId = requireStoreId(context.storeId);
   const admin = createAdminClient();
   const { data, error } = await admin.from("tabs").select("*")
@@ -68,7 +68,7 @@ function paymentMemberId(metadata: unknown) {
 
 export class DiningService {
   static async listTables() {
-    const context = await authorize(PERMISSIONS.DINING_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("dining", PERMISSIONS.DINING_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const { data: tables, error } = await admin.from("tables")
@@ -185,7 +185,7 @@ export class DiningService {
 
   static async createTable(input: DiningTableInput) {
     const values = diningTableInputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.DINING_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("dining", PERMISSIONS.DINING_MANAGE);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const { data, error } = await admin.from("tables").insert({
