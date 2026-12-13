@@ -7,7 +7,7 @@ const source = fs.readFileSync(path.join(process.cwd(), "src/features/orders/use
 describe("order alert background performance", () => {
   it("keeps alert detection active globally while limiting full page refreshes to orders UI", () => {
     expect(source).toContain('const isOrdersPage = pathname === "/pedidos"');
-    expect(source).toContain("if (!isOrdersPage || !active || realtimeRefreshTimerRef.current !== null) return;");
+    expect(source).toContain("if (!isOrdersPage || realtimeRefreshTimerRef.current !== null) return;");
     expect(source).toContain('table: "orders"');
     expect(source).toContain("notifyNewOrder(row.display_number, row.id)");
   });
@@ -19,5 +19,10 @@ describe("order alert background performance", () => {
     expect(source).toContain("showBackgroundNotification(displayNumber)");
     expect(source).toContain("Notification.requestPermission");
     expect(source).toContain('/api/order-alert/presence');
+  });
+
+  it("refreshes the open order board when the fallback finds a recent order", () => {
+    const fallback = source.slice(source.indexOf("const pollFallback ="), source.indexOf("void pollFallback(true)"));
+    expect(fallback).toMatch(/Date\.now\(\) - occurredAt > fallbackRecentEventMs\) continue;\s*scheduleRefresh\(\);/);
   });
 });

@@ -150,6 +150,16 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
   const alertingOrderIdsRef = useRef(new Set<string>());
   const alertedOrderIdsRef = useRef(new Set<string>());
 
+  const scheduleRefresh = useCallback(() => {
+    // The feed stays active throughout the panel, but only the order board needs a refresh.
+    const isOrdersPage = pathname === "/pedidos" || pathname.startsWith("/pedidos/");
+    if (!isOrdersPage || realtimeRefreshTimerRef.current !== null) return;
+    realtimeRefreshTimerRef.current = window.setTimeout(() => {
+      realtimeRefreshTimerRef.current = null;
+      router.refresh();
+    }, realtimeRefreshCoalesceMs);
+  }, [pathname, router]);
+
   const updateStatus = useCallback((next: OrderAlertStatus) => {
     statusRef.current = next;
     setStatus(next);
@@ -378,16 +388,19 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
         });
         if (!response.ok) return;
         const payload = await response.json() as { cursor?: unknown; orders?: unknown };
-        if (typeof payload.cursor !== "string" || !/^\d+$/.test(payload.cursor)) return;
+        if (!active || typeof payload.cursor !== "string" || !/^\d+$/.test(payload.cursor)) return;
 
         const orders = Array.isArray(payload.orders) ? payload.orders as FallbackOrderAlertEvent[] : [];
         for (const event of orders) {
+          if (!active) return;
           if (!event || typeof event.orderId !== "string" || typeof event.occurredAt !== "string") continue;
           const occurredAt = Date.parse(event.occurredAt);
           if (!Number.isFinite(occurredAt) || Date.now() - occurredAt > fallbackRecentEventMs) continue;
+          scheduleRefresh();
           await notifyNewOrder(event.displayNumber ?? undefined, event.orderId);
         }
 
+        if (!active) return;
         cursor = payload.cursor;
         writeFallbackCursor(storeId, cursor);
       } catch {
@@ -414,7 +427,7 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
       document.removeEventListener("visibilitychange", pollAfterVisibility);
       fallbackPollInFlightRef.current = false;
     };
-  }, [notifyNewOrder, storeId]);
+  }, [notifyNewOrder, scheduleRefresh, storeId]);
 
   useEffect(() => {
     if (!storeId) return;
@@ -424,24 +437,13 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
     let active = true;
     realtimeConnectedRef.current = false;
 
-    const scheduleRefresh = () => {
-      // A detecção do pedido continua global por Realtime/fallback e o som/notificação
-      // continuam funcionando fora de /pedidos. O refresh completo do Next só é útil
-      // quando o operador está olhando a tela de pedidos; nas demais telas ele apenas
-      // recriava a página no servidor e aumentava a carga sem melhorar o alerta.
-      if (!isOrdersPage || !active || realtimeRefreshTimerRef.current !== null) return;
-      realtimeRefreshTimerRef.current = window.setTimeout(() => {
-        realtimeRefreshTimerRef.current = null;
-        if (active) router.refresh();
-      }, realtimeRefreshCoalesceMs);
-    };
-
     const channel = supabase
       .channel(`global-order-refresh:${storeId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "orders", filter: `store_id=eq.${storeId}` },
         (payload) => {
+          if (!active) return;
           const row = payload.new as { id?: string; order_status?: string; display_number?: number };
           if (!isOrdersPage && payload.eventType === "INSERT" && row.order_status === "pending_confirmation") {
             void notifyNewOrder(row.display_number, row.id);
@@ -450,6 +452,7 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
         },
       )
       .subscribe((next) => {
+        if (!active) return;
         realtimeConnectedRef.current = next === "SUBSCRIBED";
         if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) scheduleRefresh();
       });
@@ -480,7 +483,7 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
       }
       void supabase.removeChannel(channel);
     };
-  }, [notifyNewOrder, pathname, router, storeId]);
+  }, [notifyNewOrder, pathname, scheduleRefresh, storeId]);
 
   const value = useMemo<OrderAlertContextValue>(() => ({
     status,
