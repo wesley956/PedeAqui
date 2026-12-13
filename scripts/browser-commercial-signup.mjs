@@ -441,6 +441,15 @@ try {
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
   const trackingUrl = customer.url();
+  const visitor = await pageFor(browser);
+  try {
+    const response = await visitor.goto(trackingUrl);
+    assert.equal(response?.status(), 404, "A shopper without the tracking session must not see the order");
+    assert.equal(await visitor.locator('[aria-label="Progresso do pedido"]').count(), 0);
+    checks.trackingRequiresShopperSession = true;
+  } finally {
+    await visitor.context().close();
+  }
   const received = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]')
     .getByText("Pedido recebido", { exact: true });
   await received.waitFor();
