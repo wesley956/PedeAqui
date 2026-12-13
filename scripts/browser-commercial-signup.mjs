@@ -122,15 +122,17 @@ async function waitForOperatorControl(operator, control, label) {
   const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
   // Next can stream an upstream error after already sending HTTP 200. Retry only
   // that explicit read failure; never retry a business action or hide a missing button.
-  for (let attempt = 0; attempt < 3; attempt++) {
+  const readRetryDelays = [750, 1500, 3000, 6000];
+  for (let attempt = 0; ; attempt++) {
     const state = await Promise.race([
-    control.waitFor({ state: "visible" }).then(() => "ready"),
-    streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
+      control.waitFor({ state: "visible" }).then(() => "ready"),
+      streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
     ]);
-    if (state === "ready") break;
-    if (attempt === 2) throw new Error(`Operator page still shows an upstream error before ${label}`);
+    if (state === "ready") return;
+    const retryDelay = readRetryDelays[attempt];
+    if (retryDelay === undefined) throw new Error(`Operator page still shows an upstream error before ${label}`);
     checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
-    await delay(750);
+    await delay(retryDelay);
     await openOperationPage(operator, new URL(operator.url()).pathname);
   }
 }
@@ -491,6 +493,7 @@ try {
   const operator = await pageFor(browser, {
     viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
   });
+  await owner.context().close();
   const alertFeedReady = operator.waitForResponse(response =>
     new URL(response.url()).pathname === "/api/order-alert/events" && response.ok());
   await openOperationPage(operator, "/pedidos");
