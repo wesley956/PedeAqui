@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import type { PermissionKey } from "@/server/access/permissions";
 import {
   projectExternalFinance,
@@ -73,7 +74,7 @@ function chunks<T>(values: readonly T[], size = relationChunkSize) {
 
 export class FinanceReadService {
   static async load(input?: { from?: string | null; to?: string | null }) {
-    const context = await authorize(permission("finance.view"));
+    const context = await ModuleAccessService.requireWithPermission("finance", permission("finance.view"));
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
 
