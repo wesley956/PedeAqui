@@ -412,6 +412,24 @@ try {
   await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
   const ordersBeforeConfirmation = await read(admin.from("orders").select("id").eq("store_id", store.id));
   assert.equal(ordersBeforeConfirmation.length, 0);
+  const checkoutUrl = customer.url();
+  const setAcceptingOrders = acceptingOrders => read(admin.from("store_menu_settings")
+    .update({ accepting_orders: acceptingOrders, paused_at: acceptingOrders ? null : new Date().toISOString() })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).select("store_id").single());
+  await setAcceptingOrders(false);
+  try {
+    await customer.reload();
+    await customer.getByText(/A loja não está recebendo pedidos agora/).waitFor();
+    const checkoutButton = customer.getByRole("button", { name: /Calcular total e revisar|Confirmar pedido/ });
+    await checkoutButton.waitFor();
+    assert.ok(await checkoutButton.isDisabled());
+    const pausedOrders = await read(admin.from("orders").select("id").eq("store_id", store.id));
+    assert.deepEqual(pausedOrders, []);
+    checks.pausedCheckoutBlockedExistingCart = true;
+  } finally {
+    await setAcceptingOrders(true);
+  }
+  await customer.goto(checkoutUrl);
   await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
   const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
