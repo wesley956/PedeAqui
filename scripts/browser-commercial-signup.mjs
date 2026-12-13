@@ -118,25 +118,29 @@ async function openOperationPage(page, pathname) {
   assert.equal(new URL(page.url()).pathname, pathname, "Operator session did not reach the requested page");
 }
 
+async function waitForOperatorControl(operator, control, label) {
+  const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+  // Next can stream an upstream error after already sending HTTP 200. Retry only
+  // that explicit read failure; never retry a business action or hide a missing button.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const state = await Promise.race([
+    control.waitFor({ state: "visible" }).then(() => "ready"),
+    streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
+    ]);
+    if (state === "ready") break;
+    if (attempt === 2) throw new Error(`Operator page still shows an upstream error before ${label}`);
+    checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
+    await delay(750);
+    await openOperationPage(operator, new URL(operator.url()).pathname);
+  }
+}
+
 function observeTransitions(operator, store, order, transitions) {
   const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
   async function advance(label, field, expected) {
     const button = operator.getByRole("button", { name: label, exact: true });
-    const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
-    // Next can stream an upstream error after already sending HTTP 200. Retry only
-    // that explicit read failure; never retry a business action or hide a missing button.
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const state = await Promise.race([
-        button.waitFor({ state: "visible" }).then(() => "ready"),
-        streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
-      ]);
-      if (state === "ready") break;
-      if (attempt === 2) throw new Error(`Operator page still shows an upstream error before ${label}`);
-      checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
-      await delay(750);
-      await openOperationPage(operator, new URL(operator.url()).pathname);
-    }
+    await waitForOperatorControl(operator, button, label);
     await button.click();
     let state;
     for (let attempt = 0; attempt < 25; attempt++) {
@@ -193,7 +197,10 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
     await advance("Aceitar pedido", "order_status", "confirmed");
     await openOperationPage(operator, detail);
   }
-  await operator.getByLabel(rejected ? "Motivo da recusa" : "Motivo do cancelamento").fill(reason);
+  const reasonLabel = rejected ? "Motivo da recusa" : "Motivo do cancelamento";
+  const reasonField = operator.getByLabel(reasonLabel);
+  await waitForOperatorControl(operator, reasonField, reasonLabel);
+  await reasonField.fill(reason);
   await advance(rejected ? "Recusar pedido" : "Cancelar pedido", "order_status", outcome);
   const terminal = await selectOrder();
   if (!rejected) assert.equal(terminal.cancel_reason, reason);
@@ -594,6 +601,10 @@ try {
   const deliveredHistory = operator.locator("article").filter({ hasText: "Cliente Entrega" });
   await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
   await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
+  const evidence = "artifacts/browser-homologation";
+  await mkdir(evidence, { recursive: true });
+  await recipient.screenshot({ path: `${evidence}/commercial-customer-mobile-delivered.png`, fullPage: true });
+  await operator.screenshot({ path: `${evidence}/commercial-operator-desktop-history.png`, fullPage: true });
   checks.deliveryCompletedAndTracked = true;
   await read(admin.from("store_payment_methods").upsert(
     ["debit_card", "credit_card", "pix"].map(method => ({ ...scope, method, enabled: true })),
