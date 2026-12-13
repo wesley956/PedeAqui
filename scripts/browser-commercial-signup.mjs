@@ -495,7 +495,31 @@ try {
   await recipient.locator('input[name="paymentMethod"][value="cash"]').check();
   await recipient.getByRole("button", { name: /Calcular total e revisar/ }).click();
   await recipient.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  const deliveryCheckoutUrl = recipient.url();
+  const submitted = recipient.waitForEvent("requestfailed", {
+    predicate: request => request.method() === "POST" && request.url() === deliveryCheckoutUrl,
+  });
+  await recipient.route(url => url.href === deliveryCheckoutUrl, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const request = route.request();
+    // A separate HTTP client receives the committed response. The browser
+    // keeps its original cart cookie because the response never reaches it.
+    const headers = await request.allHeaders();
+    delete headers["content-length"];
+    await fetch(request.url(), {
+      method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+    });
+    await route.abort("connectionreset");
+  }, { times: 1 });
   await recipient.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await submitted;
+  const committed = await read(admin.from("orders").select("id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
+  await recipient.goto(deliveryCheckoutUrl);
+  await recipient.getByRole("heading", { name: /Pedido #\d+ recebido/ }).waitFor();
+  await recipient.getByRole("button", { name: "Abrir acompanhamento" }).click();
+  await recipient.waitForURL(url => url.pathname.endsWith(`/pedido/${committed.id}`));
+  checks.lostConfirmationRecoveredSameOrder = true;
   await recipient.waitForURL(`**/m/${store.slug}/pedido/**`);
   const delivery = await read(admin.from("orders").select("id,delivery_fee_cents,total_cents,payment_method_snapshot")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
