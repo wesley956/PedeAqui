@@ -288,7 +288,7 @@ try {
   await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
   const ordersBeforeConfirmation = await read(admin.from("orders").select("id").eq("store_id", store.id));
   assert.equal(ordersBeforeConfirmation.length, 0);
-  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
   const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id));
@@ -298,6 +298,25 @@ try {
   assert.equal(orders[0].payment_method_snapshot, "cash");
   assert.equal(Number(orders[0].total_cents), 2500);
   checks.firstPickupOrderPersisted = true;
+  const trackingUrl = customer.url();
+  const received = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]')
+    .getByText("Pedido recebido", { exact: true });
+  await received.waitFor();
+  await customer.context().setOffline(true);
+  try {
+    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), /ERR_INTERNET_DISCONNECTED/);
+  } finally {
+    await customer.context().setOffline(false);
+  }
+  await customer.goto(trackingUrl);
+  await received.waitFor();
+  await customer.reload();
+  await received.waitFor();
+  assert.equal(customer.url(), trackingUrl);
+  const recoveredOrders = await read(admin.from("orders").select("id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id));
+  assert.deepEqual(recoveredOrders, [{ id: orders[0].id }]);
+  checks.doubleClickAndTrackingReconnect = true;
 
   const operator = await pageFor(browser, {
     viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
