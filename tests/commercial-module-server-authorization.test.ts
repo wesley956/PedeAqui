@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { CashService } from "@/server/cash/cash-service";
+import { DiningService } from "@/server/dining/dining-service";
 import { FinanceReadService } from "@/server/finance/finance-read-service";
 import { FinanceService } from "@/server/finance/finance-service";
 import { InventoryService } from "@/server/inventory/inventory-service";
@@ -23,6 +25,10 @@ afterEach(() => {
 describe("commercial module server authorization", () => {
   const itemId = "00000000-0000-4000-8000-000000000001";
   const operations = [
+    { module: "cash", permission: PERMISSIONS.CASH_VIEW, call: () => CashService.loadDashboard() },
+    { module: "cash", permission: PERMISSIONS.CASH_MANAGE, call: () => CashService.createRegister({ code: "TESTE", name: "Caixa teste" }) },
+    { module: "dining", permission: PERMISSIONS.DINING_VIEW, call: () => DiningService.listTables() },
+    { module: "dining", permission: PERMISSIONS.DINING_MANAGE, call: () => DiningService.createTable({ code: "TESTE", name: "Mesa teste", capacity: 2, qrEnabled: false }) },
     { module: "finance", permission: "finance.view", call: () => FinanceReadService.load({ from: null, to: null }) },
     { module: "finance", permission: "finance.manage", call: () => FinanceService.createAccount({ name: "Conta teste", accountType: "bank" }) },
     { module: "inventory", permission: PERMISSIONS.INVENTORY_VIEW, call: () => InventoryService.load() },
