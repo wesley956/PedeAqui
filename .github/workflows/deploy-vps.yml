@@ -30,32 +30,47 @@ jobs:
         with:
           ref: ${{ env.DEPLOY_SHA }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 0
 
-      - name: Skip deployment for documentation and test-only commits
-        id: change_gate
-        shell: bash
+      - name: Prepare SSH credentials
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
           set -euo pipefail
+          test -n "$SSH_KEY"
+          test -n "$KNOWN_HOSTS"
+          test -n "$VPS_HOST"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+
+      - name: Compare the tested version with the deployed version
+        id: change_gate
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          deployed=$(ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            "root@$VPS_HOST" 'if test -f /opt/pedeaqui/deployed-commit; then cat /opt/pedeaqui/deployed-commit; fi')
+          # A newer test-only commit can follow a runtime change that never reached the VPS.
+          if [[ "$deployed" =~ ^[0-9a-f]{40}$ ]] &&
+            git cat-file -e "${deployed}^{commit}" &&
+            git diff --quiet --no-ext-diff "$deployed" "$DEPLOY_SHA" -- . \
+              ':(exclude)scripts/infra/deploy-vps.sh' \
+              ':(exclude)scripts/browser-commercial-signup.mjs' \
+              ':(exclude)scripts/prepare-browser-supabase.sh' \
+              ':(exclude)tests/**' ':(exclude)docs/**' ':(exclude).github/**' \
+              ':(exclude)README.md' ':(exclude)CONTRIBUTING.md'; then
+            echo "No runtime changes relative to the version running on the VPS."
+            echo "should_deploy=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "Runtime changes or an unknown deployed revision require a new image."
           echo "should_deploy=true" >> "$GITHUB_OUTPUT"
-          # Fail open for unknown history: preserve deployment on all ambiguous changes.
-          if ! git rev-parse "${DEPLOY_SHA}^" >/dev/null 2>&1; then
-            echo "No parent commit available; preserving deployment."
-            exit 0
-          fi
-          mapfile -d '' files < <(git diff --name-only -z "${DEPLOY_SHA}^" "$DEPLOY_SHA")
-          if (( ${#files[@]} == 0 )); then
-            echo "No changed files; preserving deployment."
-            exit 0
-          fi
-          for file in "${files[@]}"; do
-            case "$file" in
-              scripts/infra/deploy-vps.sh|scripts/browser-commercial-signup.mjs|scripts/prepare-browser-supabase.sh|tests/*|docs/*|.github/*|README.md|CONTRIBUTING.md) ;;
-              *) echo "Runtime-affecting or unknown change: $file"; exit 0 ;;
-            esac
-          done
-          echo "Only tests, docs or GitHub automation changed; skipping VPS deployment."
-          echo "should_deploy=false" >> "$GITHUB_OUTPUT"
 
       - name: Build production image
         if: steps.change_gate.outputs.should_deploy == 'true'
@@ -74,19 +89,6 @@ jobs:
             echo 'A newer commit exists on main; this version will not deploy.'
             echo 'current=false' >> "$GITHUB_OUTPUT"
           fi
-
-      - name: Prepare SSH credentials
-        if: steps.change_gate.outputs.should_deploy == 'true' && steps.freshness.outputs.current == 'true'
-        env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-        run: |
-          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" && test -n "$VPS_HOST"
-          install -d -m 700 ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
 
       # Recover only cache and unused artifacts before importing a new image.
       # Never prune volumes, running containers or recently tagged rollback images.
