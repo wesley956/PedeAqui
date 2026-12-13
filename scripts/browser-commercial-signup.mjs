@@ -218,6 +218,45 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   await customer.context().close();
 }
 
+async function verifyPriceChangeAtConfirmation(browser, store) {
+  const shopper = await pageFor(browser);
+  const scopeProduct = () => admin.from("products").select("id,price_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName);
+  const product = await read(scopeProduct().single());
+  const setPrice = price => read(admin.from("products").update({ price_cents: price })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id)
+    .select("id").single());
+  const customerName = "Cliente Preço Revisado";
+  const ordersForCustomer = () => read(admin.from("orders").select("total_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("customer_name_snapshot", customerName));
+  try {
+    await shopper.goto(`${app}/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.locator('input[name="name"]').fill(customerName);
+    await shopper.locator('input[name="phone"]').fill("11944444444");
+    await shopper.locator('input[name="paymentMethod"][value="cash"]').check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    const oldTotal = shopper.getByRole("button", { name: /Confirmar pedido.*25,00/ });
+    await oldTotal.waitFor();
+    await setPrice(2900);
+    await oldTotal.click();
+    const newTotal = shopper.getByRole("button", { name: /Confirmar pedido.*29,00/ });
+    await newTotal.waitFor();
+    assert.deepEqual(await ordersForCustomer(), []);
+    await newTotal.click();
+    await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
+    const orders = await ordersForCustomer();
+    assert.equal(orders.length, 1);
+    assert.equal(Number(orders[0].total_cents), 2900);
+    checks.changedPriceRequiresNewConfirmation = true;
+  } finally {
+    await setPrice(product.price_cents);
+    await shopper.context().close();
+  }
+}
+
 async function verifyRepeatedOptions(browser, store) {
   const scope = { organization_id: store.organization_id, store_id: store.id };
   const product = await read(admin.from("products").select("id").eq("organization_id", store.organization_id)
@@ -617,6 +656,7 @@ try {
   checks.cardPickupCompletedAndPixHiddenWithoutProvider = true;
   await cardCustomer.context().close();
   await verifyReturningCustomer(customer, store, orders[0].id);
+  await verifyPriceChangeAtConfirmation(browser, store);
   await verifyRepeatedOptions(browser, store);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
