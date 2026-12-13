@@ -89,7 +89,11 @@ async function verifySoldOutCart(browser, store) {
   await setAvailability("sold_out");
   try {
     await shopper.reload();
-    await line.getByText("INDISPONÍVEL", { exact: true }).waitFor();
+    const itemStates = await read(admin.from("cart_items").select("validation_status")
+      .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("product_id", product.id));
+    const observed = await shopper.locator("main").innerText();
+    assert.ok(await line.getByText("INDISPONÍVEL", { exact: true }).count(),
+      `Sold-out cart: ${JSON.stringify({ itemStates, view: observed.slice(0, 950) })}`);
     await shopper.getByText("Corrija o carrinho para continuar", { exact: true }).waitFor();
     assert.equal(await shopper.getByRole("link", { name: /Continuar →/ }).count(), 0);
     const total = shopper.locator('[aria-label="Continuar pedido"] strong');
