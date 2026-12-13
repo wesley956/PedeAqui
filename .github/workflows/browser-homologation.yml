@@ -105,7 +105,11 @@ jobs:
         run: node scripts/browser-homologation.mjs
 
       - name: Validate commercial signup and first order on disposable services
+        id: commercial-order
         run: node scripts/browser-commercial-signup.mjs
+      - name: Validate plan entitlements for commercial signup
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --plans
 
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs

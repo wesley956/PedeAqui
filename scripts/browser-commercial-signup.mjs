@@ -19,8 +19,6 @@ const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 const unique = randomUUID().slice(0, 8);
-const email = `commercial-${unique}@example.com`;
-const shopName = `Loja Comercial ${unique}`;
 const productName = "Lanche de homologação";
 const checks = {};
 
@@ -30,7 +28,7 @@ async function read(query) {
   return data;
 }
 
-async function findSignupEmail() {
+async function findSignupEmail(email) {
   for (let attempt = 0; attempt < 30; attempt++) {
     const response = await fetch(`${mailpit}/api/v1/messages`);
     assert.ok(response.ok, "Disposable mailbox is reachable");
@@ -394,14 +392,13 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   });
 }
 
-const browser = await chromium.launch();
-try {
+async function signupFixture(browser, planKey) {
+  const email = `commercial-${planKey}-${unique}@example.com`;
+  const shopName = `Loja ${planKey} ${unique}`;
   const owner = await pageFor(browser);
   await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
   await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
-  const plan = owner.locator('a[href^="/cadastro?plan="]').first();
-  const planKey = new URL(await plan.getAttribute("href"), app).searchParams.get("plan");
-  assert.ok(planKey);
+  const plan = owner.locator(`a[href^="/cadastro?plan=${planKey}"]`).first();
   await plan.click();
   await owner.locator('input[name="email"]').fill(email);
   await owner.locator('input[name="password"]').fill(`PedeAqui!${unique}Q7`);
@@ -409,7 +406,7 @@ try {
   await owner.waitForURL(url => url.pathname === "/login" && url.searchParams.get("status") === "check_email");
   checks.registrationSubmitted = true;
 
-  const html = await findSignupEmail();
+  const html = await findSignupEmail(email);
   const link = await owner.evaluate(emailHtml => {
     const document = new DOMParser().parseFromString(emailHtml, "text/html");
     return [...document.querySelectorAll("a[href]")].map(item => item.href).find(href => href.includes("/auth/v1/verify"));
@@ -447,6 +444,7 @@ try {
   await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
+  assert.equal(await owner.locator('input[name="planKey"]').inputValue(), planKey);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confira antes de criar" }).waitFor();
   await owner.getByRole("button", { name: "Criar e começar teste" }).click();
@@ -454,10 +452,54 @@ try {
 
   const store = await read(admin.from("stores").select("id,organization_id,slug").eq("name", shopName).single());
   const subscription = await read(admin.from("organization_subscriptions")
-    .select("status,trial_ends_at").eq("organization_id", store.organization_id).single());
+    .select("status,trial_ends_at,plan_id,plan_version_id").eq("organization_id", store.organization_id).single());
   assert.equal(subscription.status, "trialing");
   assert.ok(Date.parse(subscription.trial_ends_at) > Date.now());
   checks.storeAndTrialCreated = true;
+  return { owner, store, subscription };
+}
+
+const coreModules = ["dashboard", "orders", "catalog", "customers", "settings"];
+const professionalModules = [...coreModules, "conversations", "deliveries", "driver", "growth", "production"];
+const expectedPlans = {
+  essential: coreModules,
+  professional: professionalModules,
+  management: [...professionalModules, "pdv", "cash", "dining", "finance", "inventory", "suppliers", "purchases", "team", "scale"],
+};
+
+async function verifyPlanEntitlements(browser, planKey, expectedModules) {
+  const { owner, store, subscription } = await signupFixture(browser, planKey);
+  try {
+    const plan = await read(admin.from("plans").select("id,current_version_id").eq("key", planKey).single());
+    assert.equal(subscription.plan_id, plan.id, `Wrong subscription plan for ${planKey}`);
+    assert.equal(subscription.plan_version_id, plan.current_version_id, `Wrong subscription version for ${planKey}`);
+    const modules = await read(admin.from("store_modules").select("module_key,enabled")
+      .eq("organization_id", store.organization_id).eq("store_id", store.id));
+    const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
+    assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${planKey}`);
+    for (const [module, pathname] of [
+      ["orders", "/pedidos"], ["production", "/producao"], ["pdv", "/pdv"], ["finance", "/financeiro"], ["inventory", "/estoque"],
+    ]) {
+      const allowed = expectedModules.includes(module);
+      await Promise.all([
+        owner.waitForURL(url => allowed
+          ? url.pathname === pathname
+          : url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === module),
+        owner.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" }),
+      ]);
+      if (allowed) {
+        await owner.locator("main").waitFor();
+        assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
+      }
+    }
+    return enabled;
+  } finally {
+    await owner.context().close();
+  }
+}
+
+async function verifyOrderJourney(browser) {
+  const { owner, store } = await signupFixture(browser, "essential");
 
   await owner.goto(`${app}/cardapio/produtos/novo`);
   await owner.locator('input[name="name"]').fill(productName);
@@ -704,8 +746,23 @@ try {
   await verifyPriceChangeAtConfirmation(browser, store);
   await verifyRepeatedOptions(browser, store);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
+}
+
+const browser = await chromium.launch();
+const verifyPlans = process.argv.includes("--plans");
+try {
+  if (verifyPlans) {
+    checks.planEntitlements = {};
+    for (const [planKey, expectedModules] of Object.entries(expectedPlans)) {
+      checks.planEntitlements[planKey] = await verifyPlanEntitlements(browser, planKey, expectedModules);
+    }
+    console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
+  } else {
+    await verifyOrderJourney(browser);
+  }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  await writeFile("artifacts/browser-homologation/commercial-signup.json", JSON.stringify(checks, null, 2) + "\n");
+  const evidenceName = verifyPlans ? "commercial-plan-signup.json" : "commercial-signup.json";
+  await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }
