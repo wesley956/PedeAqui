@@ -4,6 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
 import { chromium, devices } from "playwright";
+import AxeBuilder from "@axe-core/playwright";
 
 const app = "http://127.0.0.1:3000";
 const supabase = "http://127.0.0.1:54321";
@@ -69,6 +70,14 @@ async function pageFor(browser, options = devices["Pixel 7"]) {
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
   await context.route("**/*", allowFixtureRequest);
   return context.newPage();
+}
+
+async function tabTo(page, control) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (await control.evaluate(element => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail("Checkout control was unreachable after 40 Tab presses");
 }
 
 async function verifySoldOutCart(browser, store) {
@@ -507,13 +516,29 @@ async function verifyOrderJourney(browser) {
   await customer.waitForURL(`**/m/${store.slug}/checkout`);
   checks.productPublished = true;
 
-  await customer.locator('input[name="phone"]').fill("11999999999");
-  await customer.locator('input[name="name"]').fill("Cliente Homologação");
-  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
-  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  const phoneField = customer.getByRole("textbox", { name: /^WhatsApp\b/ });
+  const nameField = customer.getByRole("textbox", { name: "Nome", exact: true });
+  const cashOption = customer.getByRole("radio", { name: /Dinheiro/ });
+  const reviewButton = customer.getByRole("button", { name: /Calcular total e revisar/ });
+  await tabTo(customer, phoneField);
+  await customer.keyboard.type("11999999999");
+  await tabTo(customer, nameField);
+  await customer.keyboard.type("Cliente Homologação");
+  await tabTo(customer, cashOption);
+  await customer.keyboard.press("Space");
+  assert.ok(await cashOption.isChecked());
+  const axe = await new AxeBuilder({ page: customer }).include("#checkout-expresso").analyze();
+  const serious = axe.violations.filter(violation => ["critical", "serious"].includes(violation.impact));
+  checks.checkoutAxeViolations = serious.map(({ id, impact, nodes }) => ({
+    id, impact, targets: nodes.map(node => node.target),
+  }));
+  assert.deepEqual(checks.checkoutAxeViolations, []);
+  await tabTo(customer, reviewButton);
+  await customer.keyboard.press("Enter");
   await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
   const ordersBeforeConfirmation = await read(admin.from("orders").select("id").eq("store_id", store.id));
   assert.equal(ordersBeforeConfirmation.length, 0);
+  checks.checkoutReviewViaKeyboard = true;
   const checkoutUrl = customer.url();
   const setAcceptingOrders = acceptingOrders => read(admin.from("store_menu_settings")
     .update({ accepting_orders: acceptingOrders, paused_at: acceptingOrders ? null : new Date().toISOString() })
