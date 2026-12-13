@@ -121,6 +121,53 @@ function observeTransitions(operator, store, order, transitions) {
   return { advance, orderState };
 }
 
+async function verifyCardOrderExit(browser, operator, store, outcome) {
+  const customer = await pageFor(browser);
+  const rejected = outcome === "rejected";
+  const phone = rejected ? "11977777777" : "11966666666";
+  const name = rejected ? "Cliente Recusa" : "Cliente Cancelamento";
+  const method = rejected ? "debit_card" : "credit_card";
+  const reason = rejected ? "Item indisponível na loja de teste" : "Cancelamento solicitado na loja de teste";
+  await customer.goto(`${app}/m/${store.slug}`);
+  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  await customer.locator('input[name="phone"]').fill(phone);
+  await customer.locator('input[name="name"]').fill(name);
+  await customer.locator(`input[name="paymentMethod"][value="${method}"]`).check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const selectOrder = () => read(admin.from("orders")
+    .select("id,order_status,payment_status,total_cents,payment_method_snapshot,cancel_reason")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id)
+    .eq("customer_name_snapshot", name).single());
+  const order = await selectOrder();
+  assert.equal(order.payment_method_snapshot, method);
+  assert.equal(Number(order.total_cents), 2500);
+  assert.equal(order.payment_status, "pending");
+  const detail = `/pedidos/${order.id}`;
+  const { advance } = observeTransitions(operator, store, order, `${outcome}Transitions`);
+  await openOperationPage(operator, detail);
+  if (!rejected) {
+    await advance("Aceitar pedido", "order_status", "confirmed");
+    await openOperationPage(operator, detail);
+  }
+  await operator.getByLabel(rejected ? "Motivo da recusa" : "Motivo do cancelamento").fill(reason);
+  await advance(rejected ? "Recusar pedido" : "Cancelar pedido", "order_status", outcome);
+  const terminal = await selectOrder();
+  assert.equal(terminal.cancel_reason, reason);
+  assert.notEqual(terminal.payment_status, "paid");
+  await customer.reload();
+  await customer.locator('[aria-label="Progresso do pedido"]').getByText(rejected ? "Pedido recusado" : "Pedido cancelado", { exact: true }).waitFor();
+  await openOperationPage(operator, "/pedidos/historico");
+  const entry = operator.locator("article").filter({ hasText: name });
+  await entry.getByText(rejected ? "Recusado" : "Cancelado", { exact: true }).waitFor();
+  await entry.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+  await customer.context().close();
+}
+
 async function completePickup(operator, customer, store, order) {
   const detailPath = `/pedidos/${order.id}`;
   const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
@@ -322,6 +369,13 @@ try {
   await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
   await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
   checks.deliveryCompletedAndTracked = true;
+  await read(admin.from("store_payment_methods").upsert(
+    ["debit_card", "credit_card"].map(method => ({ ...scope, method, enabled: true })),
+    { onConflict: "store_id,method" },
+  ));
+  await verifyCardOrderExit(browser, operator, store, "rejected");
+  await verifyCardOrderExit(browser, operator, store, "canceled");
+  checks.cardOrderExitsTracked = true;
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 } finally {
   await browser.close();
