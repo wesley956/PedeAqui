@@ -157,7 +157,11 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   await operator.getByLabel(rejected ? "Motivo da recusa" : "Motivo do cancelamento").fill(reason);
   await advance(rejected ? "Recusar pedido" : "Cancelar pedido", "order_status", outcome);
   const terminal = await selectOrder();
-  assert.equal(terminal.cancel_reason, reason);
+  if (!rejected) assert.equal(terminal.cancel_reason, reason);
+  const transition = await read(admin.from("order_state_history").select("reason")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("order_id", order.id)
+    .eq("state_domain", "order").eq("to_state", outcome).single());
+  assert.equal(transition.reason, reason);
   assert.notEqual(terminal.payment_status, "paid");
   await customer.reload();
   await customer.locator('[aria-label="Progresso do pedido"]').getByText(rejected ? "Pedido recusado" : "Pedido cancelado", { exact: true }).waitFor();
