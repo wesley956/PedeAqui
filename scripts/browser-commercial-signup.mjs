@@ -639,7 +639,11 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
 }
 
 async function prepareOrderFixture(browser) {
-  const { owner, store } = await signupFixture(browser, "essential");
+  const { owner: signup, store } = await signupFixture(browser, "essential");
+  // WebKit can cancel in-flight Next.js prefetches during a hard navigation.
+  // Open the editor in the same authenticated context with a fresh document.
+  const owner = await signup.context().newPage();
+  await signup.close();
 
   const clientErrors = [];
   owner.on("pageerror", error => clientErrors.push({ name: error.name, message: error.message.slice(0, 300) }));
