@@ -112,7 +112,7 @@ export class CheckoutService {
       PublicMenuService.getMenu(storeSlug),
       CustomerRecognitionService.resolve(cartResult.store.organization_id, cartResult.store.id, recognitionToken),
       this.listDeliveryNeighborhoods(admin, cartResult.store),
-      StoreModuleStateService.isEnabled(cartResult.store.organization_id, cartResult.store.id, "growth"),
+      StoreModuleStateService.isAvailableUnderPlan(cartResult.store.organization_id, cartResult.store.id, "growth"),
       this.schedulingAllowed(cartResult.store),
     ]);
     if (!menu) throw new CheckoutError("menu_unavailable", "Cardápio indisponível");
