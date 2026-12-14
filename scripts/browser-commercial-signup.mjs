@@ -84,10 +84,12 @@ async function tabTo(page, control) {
 
 async function verifySoldOutCart(browser, store) {
   const shopper = await pageFor(browser);
-  const product = await read(admin.from("products").select("id,availability")
+  const product = await read(admin.from("products").select("id,availability,image_url")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
-  const setAvailability = availability => read(admin.from("products").update({ availability })
+  const updateProduct = values => read(admin.from("products").update(values)
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
+  const missingImage = `${supabase}/storage/v1/object/public/catalog-media/missing-${unique}.webp`;
+  await updateProduct({ image_url: missingImage });
   await openFixturePage(shopper, `/m/${store.slug}`);
   await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
@@ -95,8 +97,13 @@ async function verifySoldOutCart(browser, store) {
   await shopper.goto(cartPath);
   const line = shopper.locator("article").filter({ hasText: productName });
   await line.waitFor();
-  await setAvailability("sold_out");
   try {
+    const snapshots = await read(admin.from("cart_items").select("product_image_url_snapshot")
+      .eq("store_id", store.id).eq("product_id", product.id));
+    assert.deepEqual(snapshots, [{ product_image_url_snapshot: missingImage }]);
+    await line.getByText("Sem foto", { exact: true }).waitFor();
+    checks.cartUsesFallbackForUnavailableImage = true;
+    await updateProduct({ availability: "sold_out" });
     await shopper.reload();
     const itemStates = await read(admin.from("cart_items").select("validation_status")
       .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("product_id", product.id));
@@ -111,7 +118,7 @@ async function verifySoldOutCart(browser, store) {
     await shopper.getByRole("heading", { name: "Seu carrinho está vazio" }).waitFor();
     checks.soldOutItemExcludedAndRemoved = true;
   } finally {
-    await setAvailability(product.availability);
+    await updateProduct({ availability: product.availability, image_url: product.image_url });
     await shopper.context().close();
   }
 }
@@ -452,13 +459,15 @@ const segmentLabels = {
   generic_commerce: "Outro comércio",
 };
 
-async function signupFixture(browser, planKey, businessType = "restaurant") {
-  const email = `commercial-${businessType}-${planKey}-${unique}@example.com`;
-  const shopName = `Loja ${businessType} ${planKey} ${unique}`;
+const planLabels = { essential: "Essencial", professional: "Profissional", management: "Completo" };
+
+async function signupFixture(browser, planKey, businessType = "restaurant", entryPlanKey = planKey) {
+  const email = `commercial-${businessType}-${entryPlanKey}-${planKey}-${unique}@example.com`;
+  const shopName = `Loja ${businessType} ${entryPlanKey} ${planKey} ${unique}`;
   const owner = await pageFor(browser);
   await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
   await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
-  const plan = owner.locator(`a[href^="/cadastro?plan=${planKey}"]`).first();
+  const plan = owner.locator(`a[href^="/cadastro?plan=${entryPlanKey}"]`).first();
   await plan.click();
   await owner.locator('input[name="email"]').fill(email);
   await owner.locator('input[name="password"]').fill(`PedeAqui!${unique}Q7`);
@@ -480,7 +489,7 @@ async function signupFixture(browser, planKey, businessType = "restaurant") {
   try {
     await owner.context().unroute("**/*", allowFixtureRequest);
     await owner.goto(link, { waitUntil: "domcontentloaded" });
-    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
+    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
   } catch {
@@ -505,7 +514,13 @@ async function signupFixture(browser, planKey, businessType = "restaurant") {
   await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
-  assert.equal(await owner.locator('input[name="planKey"]').inputValue(), planKey);
+  const planField = owner.locator('input[name="planKey"]');
+  assert.equal(await planField.inputValue(), entryPlanKey);
+  if (entryPlanKey !== planKey) {
+    const selectedPlan = owner.getByRole("radio", { name: planLabels[planKey] });
+    await selectedPlan.check();
+  }
+  assert.equal(await planField.inputValue(), planKey);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confira antes de criar" }).waitFor();
   await owner.getByRole("button", { name: "Criar e começar teste" }).click();
@@ -530,8 +545,8 @@ const expectedPlans = {
   generic_commerce: { essential: coreModules, professional: professionalModules, management: completeModules },
 };
 
-async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules) {
-  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType);
+async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
+  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
   try {
     const fixture = `${businessType}/${planKey}`;
     const plan = await read(admin.from("plans").select("id,current_version_id").eq("key", planKey).single());
@@ -833,6 +848,8 @@ try {
       }
     }
     console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
+    checks.planChangedDuringSignup = await verifyPlanEntitlements(browser, "restaurant", "essential", coreModules, "management");
+    console.log("COMMERCIAL_SIGNUP_PLAN_CHANGE_OK", JSON.stringify({ from: "management", to: "essential", enabled: checks.planChangedDuringSignup }));
   } else {
     await verifyOrderJourney(browser);
   }
