@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
-import { chromium, devices } from "playwright";
+import { chromium, devices, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
 const app = "http://127.0.0.1:3000";
@@ -20,7 +20,9 @@ const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
 });
 const unique = randomUUID().slice(0, 8);
 const productName = "Lanche de homologação";
-const checks = {};
+const useWebKit = process.argv.includes("--webkit");
+const mobileDevice = devices[useWebKit ? "iPhone 14" : "Pixel 7"];
+const checks = { browser: useWebKit ? "webkit" : "chromium" };
 
 async function read(query) {
   const { data, error } = await query;
@@ -66,7 +68,7 @@ function allowFixtureRequest(route) {
   return [app, supabase].includes(origin) ? route.continue() : route.abort();
 }
 
-async function pageFor(browser, options = devices["Pixel 7"]) {
+async function pageFor(browser, options = mobileDevice) {
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
   await context.route("**/*", allowFixtureRequest);
   return context.newPage();
@@ -817,7 +819,7 @@ async function verifyOrderJourney(browser) {
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 }
 
-const browser = await chromium.launch();
+const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
 try {
   if (verifyPlans) {
@@ -836,6 +838,7 @@ try {
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const evidenceName = verifyPlans ? "commercial-plan-signup.json" : "commercial-signup.json";
+  const scenario = verifyPlans ? "commercial-plan-signup" : "commercial-signup";
+  const evidenceName = `${scenario}${useWebKit ? "-webkit" : ""}.json`;
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }

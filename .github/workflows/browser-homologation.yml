@@ -113,6 +113,9 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --plans
 
+      - name: Validate commercial signup, checkout and delivery in WebKit
+        run: node scripts/browser-commercial-signup.mjs --webkit
+
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs
 
