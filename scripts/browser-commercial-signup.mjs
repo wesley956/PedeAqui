@@ -82,10 +82,12 @@ async function tabTo(page, control) {
 
 async function verifySoldOutCart(browser, store) {
   const shopper = await pageFor(browser);
-  const product = await read(admin.from("products").select("id,availability")
+  const product = await read(admin.from("products").select("id,availability,image_url")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
-  const setAvailability = availability => read(admin.from("products").update({ availability })
+  const updateProduct = values => read(admin.from("products").update(values)
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
+  const missingImage = `${supabase}/storage/v1/object/public/catalog-media/missing-${unique}.webp`;
+  await updateProduct({ image_url: missingImage });
   await openFixturePage(shopper, `/m/${store.slug}`);
   await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
@@ -93,8 +95,13 @@ async function verifySoldOutCart(browser, store) {
   await shopper.goto(cartPath);
   const line = shopper.locator("article").filter({ hasText: productName });
   await line.waitFor();
-  await setAvailability("sold_out");
   try {
+    const snapshots = await read(admin.from("cart_items").select("product_image_url_snapshot")
+      .eq("store_id", store.id).eq("product_id", product.id));
+    assert.deepEqual(snapshots, [{ product_image_url_snapshot: missingImage }]);
+    await line.getByText("Sem foto", { exact: true }).waitFor();
+    checks.cartUsesFallbackForUnavailableImage = true;
+    await updateProduct({ availability: "sold_out" });
     await shopper.reload();
     const itemStates = await read(admin.from("cart_items").select("validation_status")
       .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("product_id", product.id));
@@ -109,7 +116,7 @@ async function verifySoldOutCart(browser, store) {
     await shopper.getByRole("heading", { name: "Seu carrinho está vazio" }).waitFor();
     checks.soldOutItemExcludedAndRemoved = true;
   } finally {
-    await setAvailability(product.availability);
+    await updateProduct({ availability: product.availability, image_url: product.image_url });
     await shopper.context().close();
   }
 }

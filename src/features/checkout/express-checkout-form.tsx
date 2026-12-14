@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
+import { FallbackImage } from "@/components/ui/fallback-image";
 import { CheckoutInput } from "@/features/checkout/checkout-input";
 import {
   expressApplyBenefitsAction,
@@ -200,9 +201,7 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
           {props.items.map((item) => (
             <div key={item.id} className={styles.line}>
               {item.imageUrl
-                // Fotos do catálogo já vêm no tamanho certo; <img> simples aceita URLs antigas.
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={item.imageUrl} alt="" width={56} height={56} loading="lazy" className={styles.lineImage} />
+                ? <FallbackImage src={item.imageUrl} width={56} height={56} loading="lazy" className={styles.lineImage} fallback={<ProductImageFallback className={styles.lineImage} />} />
                 : <ProductImageFallback className={styles.lineImage} />}
               <div className={styles.lineInfo}>
                 <strong className={styles.lineName}>{item.quantity > 1 ? `${item.quantity}× ` : ""}{item.name}</strong>
