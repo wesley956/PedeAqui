@@ -531,7 +531,7 @@ async function verifyPlanEntitlements(browser, planKey, expectedModules) {
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${planKey}`);
     for (const [module, pathname, heading] of [
       ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
-      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"],
+      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"], ["fiscal", "/fiscal", "Fiscal"],
     ]) {
       const allowed = expectedModules.includes(module);
       await Promise.all([

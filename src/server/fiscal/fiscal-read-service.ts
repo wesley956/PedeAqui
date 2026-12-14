@@ -2,16 +2,16 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize,AuthorizationError } from "@/server/access/authorize";
-import type { PermissionKey } from "@/server/access/permissions";
+import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
-function permission(value:string){ return value as PermissionKey; }
 function requireStore(storeId:string|null){ if(!storeId) throw new Error("Uma unidade ativa é necessária"); return storeId; }
-async function can(key:string,context:Awaited<ReturnType<typeof authorize>>){ try{ await authorize(permission(key),context); return true; }catch(error){ if(error instanceof AuthorizationError) return false; throw error; } }
+async function can(key:PermissionKey,context:Awaited<ReturnType<typeof authorize>>){ try{ await authorize(key,context); return true; }catch(error){ if(error instanceof AuthorizationError) return false; throw error; } }
 
 export class FiscalReadService {
   static async load(){
-    const context=await authorize(permission("fiscal.view")); const storeId=requireStore(context.storeId); const admin=createAdminClient();
-    const [canManage,canIssue,canCancel,canManageIntegrations]=await Promise.all([can("fiscal.manage",context),can("fiscal.issue",context),can("fiscal.cancel",context),can("integrations.manage",context)]);
+    const context=await ModuleAccessService.requireWithPermission("fiscal", PERMISSIONS.FISCAL_VIEW); const storeId=requireStore(context.storeId); const admin=createAdminClient();
+    const [canManage,canIssue,canCancel,canManageIntegrations]=await Promise.all([can(PERMISSIONS.FISCAL_MANAGE,context),can(PERMISSIONS.FISCAL_ISSUE,context),can(PERMISSIONS.FISCAL_CANCEL,context),can(PERMISSIONS.INTEGRATIONS_MANAGE,context)]);
     const [storeResult,integrationsResult,profileResult,documentsResult,jobsResult,ordersResult,productsResult,profilesResult]=await Promise.all([
       admin.from("stores").select("id,name,document,timezone").eq("id",storeId).eq("organization_id",context.organizationId).single(),
       admin.from("integrations").select("id,provider_key,name,environment,secret_ref,webhook_secret_ref,capabilities,active,updated_at").eq("organization_id",context.organizationId).eq("store_id",storeId).eq("kind","fiscal").eq("active",true).order("name"),

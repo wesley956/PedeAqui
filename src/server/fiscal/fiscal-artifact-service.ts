@@ -2,12 +2,11 @@ import "server-only";
 
 import { createHash } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
-import type { PermissionKey } from "@/server/access/permissions";
+import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import type { FiscalArtifacts } from "@/server/fiscal/fiscal-provider";
 
 const BUCKET="fiscal-artifacts";
-function permission(value:string){ return value as PermissionKey; }
 
 export class FiscalArtifactService {
   static async store(input:{ organizationId:string;storeId:string;fiscalDocumentId:string;artifacts:FiscalArtifacts }){
@@ -21,7 +20,7 @@ export class FiscalArtifactService {
   }
 
   static async signedUrls(fiscalDocumentId:string){
-    const context=await authorize(permission("fiscal.view")); if(!context.storeId) throw new Error("Uma unidade ativa é necessária"); const admin=createAdminClient();
+    const context=await ModuleAccessService.requireWithPermission("fiscal", PERMISSIONS.FISCAL_VIEW); if(!context.storeId) throw new Error("Uma unidade ativa é necessária"); const admin=createAdminClient();
     const result=await admin.from("fiscal_documents").select("id,xml_storage_path,danfe_storage_path").eq("id",fiscalDocumentId).eq("organization_id",context.organizationId).eq("store_id",context.storeId).maybeSingle(); if(result.error) throw result.error; if(!result.data) throw new Error("Documento fiscal não encontrado nesta unidade");
     const output:{ xmlUrl:string|null;danfeUrl:string|null }={ xmlUrl:null,danfeUrl:null };
     if(result.data.xml_storage_path){ const signed=await admin.storage.from(BUCKET).createSignedUrl(result.data.xml_storage_path,120); if(signed.error) throw signed.error; output.xmlUrl=signed.data.signedUrl; }
