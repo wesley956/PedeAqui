@@ -2,12 +2,13 @@ import "server-only";
 
 import { resolveTxt } from "node:dns/promises";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
 export class DomainVerificationService{
   static async verify(domainId:string){
-    const context=await authorize(PERMISSIONS.BRANDING_MANAGE); const admin=createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.BRANDING_MANAGE);
+    const admin=createAdminClient();
     const { data:domain,error }=await admin.from("organization_domains").select("id,hostname,verification_token,status").eq("id",domainId).eq("organization_id",context.organizationId).maybeSingle();
     if(error) throw error; if(!domain) throw new Error("Domínio fora da organização ativa");
     const recordName=`_pedeaqui.${domain.hostname}`;
