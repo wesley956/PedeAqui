@@ -554,14 +554,15 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
       .eq("organization_id", store.organization_id).eq("store_id", store.id));
     const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${fixture}`);
-    const segmentRoutes = [
+    const commonRoutes = [
       ["dining", "/salao", "Salão e mesas"], ["gas_containers", "/vasilhames", "Vasilhames"],
+      ["scale", "/escala", "Plano e expansão"],
     ];
     const restaurantRoutes = [
       ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
       ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"], ["fiscal", "/fiscal", "Fiscal"],
     ];
-    const routes = businessType === "restaurant" ? [...restaurantRoutes, ...segmentRoutes] : segmentRoutes;
+    const routes = businessType === "restaurant" ? [...restaurantRoutes, ...commonRoutes] : commonRoutes;
     for (const [module, pathname, heading] of routes) {
       const allowed = expectedModules.includes(module);
       await Promise.all([
