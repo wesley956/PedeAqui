@@ -169,7 +169,7 @@ function observeTransitions(operator, store, order, transitions) {
 }
 
 async function placeCardPickup(customer, store, { name, phone, method }) {
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.getByRole("button", { name: /^Retirada/ }).click();
@@ -239,7 +239,7 @@ async function verifyPriceChangeAtConfirmation(browser, store) {
   const ordersForCustomer = () => read(admin.from("orders").select("total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("customer_name_snapshot", customerName));
   try {
-    await shopper.goto(`${app}/m/${store.slug}`);
+    await openFixturePage(shopper, `/m/${store.slug}`);
     await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
     await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
     await shopper.getByRole("button", { name: /^Retirada/ }).click();
@@ -299,7 +299,32 @@ async function verifyRepeatedOptions(browser, store) {
   await item.getByText(/2x Queijo de teste/).waitFor();
   await item.getByText(/Molho de teste/).waitFor();
   assert.match(await customer.locator('[aria-label="Continuar pedido"] strong').innerText(), /R\$\s*30,00/);
+  await customer.getByRole("link", { name: /Continuar →/ }).click();
+  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  await customer.locator('input[name="name"]').fill("Cliente Adicionais");
+  await customer.locator('input[name="phone"]').fill("11933333333");
+  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.getByRole("button", { name: /Confirmar pedido.*30,00/ }).click();
+  await customer.waitForURL(url => url.pathname.startsWith(`/m/${store.slug}/pedido/`));
+
+  const order = await read(admin.from("orders").select("id,total_cents")
+    .match(scope).eq("customer_name_snapshot", "Cliente Adicionais").single());
+  assert.equal(Number(order.total_cents), 3000);
+  const orderItem = await read(admin.from("order_items").select("id").match(scope)
+    .eq("order_id", order.id).single());
+  const options = await read(admin.from("order_item_modifiers")
+    .select("modifier_name_snapshot,quantity,unit_price_cents").match(scope)
+    .eq("order_item_id", orderItem.id).order("modifier_name_snapshot"));
+  assert.deepEqual(options.map(option => [option.modifier_name_snapshot, Number(option.quantity), Number(option.unit_price_cents)]), [
+    ["Molho de teste", 1, 100],
+    ["Queijo de teste", 2, 200],
+  ]);
+  await customer.getByText("Ver detalhes do pedido", { exact: true }).click();
+  await customer.getByText(/2x Queijo de teste/).waitFor();
+  await customer.getByText(/Molho de teste/).waitFor();
   checks.repeatedOptionsAndLimits = true;
+  checks.repeatedOptionsPersistedInOrder = true;
   await customer.context().close();
 }
 
@@ -315,7 +340,7 @@ async function verifyReturningCustomer(customer, store, pickupOrderId) {
     ...address, organization_id: store.organization_id, customer_id: pickup.customer_id,
     city: "São Paulo", state: "SP", district: "Centro", postal_code: "01001000",
   }))));
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.getByText(/Que bom te ver de novo/).waitFor();
@@ -477,8 +502,9 @@ async function verifyPlanEntitlements(browser, planKey, expectedModules) {
       .eq("organization_id", store.organization_id).eq("store_id", store.id));
     const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${planKey}`);
-    for (const [module, pathname] of [
-      ["orders", "/pedidos"], ["production", "/producao"], ["pdv", "/pdv"], ["finance", "/financeiro"], ["inventory", "/estoque"],
+    for (const [module, pathname, heading] of [
+      ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
+      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"],
     ]) {
       const allowed = expectedModules.includes(module);
       await Promise.all([
@@ -488,7 +514,7 @@ async function verifyPlanEntitlements(browser, planKey, expectedModules) {
         owner.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" }),
       ]);
       if (allowed) {
-        await owner.locator("main").waitFor();
+        await waitForOperatorControl(owner, owner.getByRole("heading", { name: heading, exact: true, level: 1 }), heading);
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
       }
     }
@@ -510,7 +536,7 @@ async function verifyOrderJourney(browser) {
   await verifySoldOutCart(browser, store);
 
   const customer = await pageFor(browser);
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/checkout`);
@@ -642,7 +668,7 @@ async function verifyOrderJourney(browser) {
     ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
   }, { onConflict: "store_id" }));
   const recipient = await pageFor(browser);
-  await recipient.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(recipient, `/m/${store.slug}`);
   await recipient.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await recipient.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await recipient.getByRole("button", { name: /^Entrega/ }).click();
