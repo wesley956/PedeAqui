@@ -2,6 +2,7 @@ import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
+  MODULE_CATALOG,
   isBusinessType,
   isModulePreset,
   modulesForPreset,
@@ -9,6 +10,25 @@ import {
 } from "@/modules/module-catalog";
 
 export class StoreModuleStateService {
+  static async isEnabledForPublicUse(organizationId: string, storeId: string, moduleKey: ModuleKey) {
+    if (!await this.isEnabled(organizationId, storeId, moduleKey)) return false;
+
+    const admin = createAdminClient();
+    const { data: subscriptions, error: subscriptionError } = await admin
+      .from("organization_subscriptions").select("id").eq("organization_id", organizationId).limit(1);
+    if (subscriptionError) throw subscriptionError;
+    // Keep existing public surfaces available for legacy organizations without a commercial contract.
+    if (!subscriptions?.length) return true;
+
+    const { data, error } = await admin.rpc("organization_entitlement_internal", {
+      p_organization_id: organizationId,
+      p_feature_key: MODULE_CATALOG[moduleKey].entitlementFeatureKey ?? `module.${moduleKey}`,
+      p_at: new Date().toISOString(),
+    });
+    if (error) throw error;
+    return (data as { enabled?: boolean } | null)?.enabled === true;
+  }
+
   static async isEnabled(organizationId: string, storeId: string, moduleKey: ModuleKey) {
     const admin = createAdminClient();
     const [storeResult, moduleResult] = await Promise.all([
