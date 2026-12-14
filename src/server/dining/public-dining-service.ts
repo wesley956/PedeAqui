@@ -5,6 +5,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { loadDiningCatalog } from "@/server/dining/catalog";
 import { diningRoundInputSchema, type DiningRoundInput } from "@/server/dining/schemas";
+import { StoreModuleStateService } from "@/server/modules/store-module-state-service";
 
 const publicCodeSchema = z.string().regex(/^[0-9a-f]{30}$/);
 const idemSchema = z.string().trim().min(8).max(180);
@@ -28,7 +29,7 @@ export class PublicDiningService {
       .select("id, organization_id, store_id, qr_enabled, status")
       .eq("public_code", code).eq("qr_enabled", true).eq("status", "occupied").maybeSingle();
     if (tableError) throw tableError;
-    if (!table) return null;
+    if (!table || !await StoreModuleStateService.isEnabledForPublicUse(table.organization_id, table.store_id, "dining")) return null;
     const { data: tab, error: tabError } = await admin.from("tabs").select("id")
       .eq("organization_id", table.organization_id).eq("store_id", table.store_id).eq("table_id", table.id)
       .eq("status", "open").order("opened_at", { ascending: false }).limit(1).maybeSingle();
@@ -46,7 +47,9 @@ export class PublicDiningService {
       .select("id, organization_id, store_id, qr_enabled, status")
       .eq("public_code", code).eq("qr_enabled", true).eq("status", "occupied").maybeSingle();
     if (tableError) throw tableError;
-    if (!table) throw new Error("Mesa QR indisponível");
+    if (!table || !await StoreModuleStateService.isEnabledForPublicUse(table.organization_id, table.store_id, "dining")) {
+      throw new Error("Mesa QR indisponível");
+    }
     const { data: store, error: storeError } = await admin.from("stores").select("status")
       .eq("id", table.store_id).eq("organization_id", table.organization_id).maybeSingle();
     if (storeError) throw storeError;
