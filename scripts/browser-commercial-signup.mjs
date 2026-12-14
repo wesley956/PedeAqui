@@ -614,14 +614,47 @@ async function verifyOrderJourney(browser) {
     viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
   });
   await owner.context().close();
+  const companion = await operator.context().newPage();
+  const liveBadge = (page, state) => page.locator(`.operational-realtime-status[data-status="${state}"]:visible`);
+  let operatorSocket;
+  let pauseRealtime = false;
+  await operator.routeWebSocket(url => url.host === new URL(supabase).host && url.pathname === "/realtime/v1/websocket", async socket => {
+    if (pauseRealtime) {
+      await socket.close({ code: 1011, reason: "Isolated fixture network interruption" });
+      return;
+    }
+    operatorSocket = socket;
+    socket.connectToServer();
+  });
   const alertFeedReady = operator.waitForResponse(response =>
     new URL(response.url()).pathname === "/api/order-alert/events" && response.ok());
-  await openFixturePage(operator, "/pedidos");
+  await Promise.all([openFixturePage(operator, "/pedidos"), openFixturePage(companion, "/pedidos")]);
   await alertFeedReady;
   const incoming = operator.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
   assert.equal(await incoming.count(), 0);
-  await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
-  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const companionOrder = companion.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
+  await Promise.all([
+    liveBadge(operator, "connected").waitFor({ timeout: 45_000 }),
+    liveBadge(companion, "connected").waitFor({ timeout: 45_000 }),
+  ]);
+  assert.ok(operatorSocket, "The disposable orders panel opened a real Realtime socket");
+  pauseRealtime = true;
+  try {
+    await operatorSocket.close({ code: 1011, reason: "Isolated fixture network interruption" });
+    await liveBadge(operator, "degraded").waitFor();
+    await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
+    await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+    await Promise.all([incoming.waitFor({ timeout: 45_000 }), companionOrder.waitFor({ timeout: 45_000 })]);
+    assert.equal(await liveBadge(operator, "degraded").count(), 1);
+    assert.equal(await liveBadge(companion, "connected").count(), 1);
+  } finally {
+    pauseRealtime = false;
+  }
+  await liveBadge(operator, "connected").waitFor({ timeout: 60_000 });
+  assert.equal(await incoming.count(), 1);
+  assert.equal(await companionOrder.count(), 1);
+  await companion.close();
+  checks.orderVisibleOnceInBothTabsDespiteRealtimeInterruption = true;
   const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id));
   assert.equal(orders.length, 1);
