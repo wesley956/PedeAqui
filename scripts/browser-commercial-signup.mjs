@@ -266,6 +266,33 @@ async function verifyPriceChangeAtConfirmation(browser, store) {
   }
 }
 
+async function verifyPixProviderVisibility(browser, store) {
+  const shopper = await pageFor(browser);
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const config = () => admin.from("order_payment_provider_configs");
+  const provider = await read(config().insert({
+    ...scope, provider: "mercado_pago", environment: "test", enabled: false,
+    // These references do not resolve to credentials. The fixture only reads checkout.
+    access_token_secret_id: randomUUID(), webhook_secret_id: randomUUID(),
+  }).select("id").single());
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    const pixOption = shopper.locator('input[name="paymentMethod"][value="pix"]');
+    assert.equal(await pixOption.count(), 0);
+    await read(config().update({ enabled: true }).match(scope).eq("id", provider.id).select("id").single());
+    await openFixturePage(shopper, `/m/${store.slug}/checkout`);
+    await pixOption.waitFor();
+    assert.ok(await pixOption.isEnabled());
+    checks.pixVisibleOnlyWhenProviderEnabled = true;
+  } finally {
+    await read(config().delete().match(scope).eq("id", provider.id));
+    await shopper.context().close();
+  }
+}
+
 async function verifyRepeatedOptions(browser, store) {
   const scope = { organization_id: store.organization_id, store_id: store.id };
   const product = await read(admin.from("products").select("id").eq("organization_id", store.organization_id)
@@ -770,6 +797,7 @@ async function verifyOrderJourney(browser) {
   await cardCustomer.context().close();
   await verifyReturningCustomer(customer, store, orders[0].id);
   await verifyPriceChangeAtConfirmation(browser, store);
+  await verifyPixProviderVisibility(browser, store);
   await verifyRepeatedOptions(browser, store);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 }
