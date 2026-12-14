@@ -7,6 +7,8 @@ import { FinanceService } from "@/server/finance/finance-service";
 import { InventoryService } from "@/server/inventory/inventory-service";
 import { RecipeService } from "@/server/inventory/recipe-service";
 import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
+import { PurchaseService } from "@/server/purchases/purchase-service";
+import { SupplierService } from "@/server/purchases/supplier-service";
 
 const { authorize, createAdminClient, context } = vi.hoisted(() => {
   const context = { organizationId: "organization", storeId: "store", userId: "owner" };
@@ -25,6 +27,10 @@ afterEach(() => {
 describe("commercial module server authorization", () => {
   const itemId = "00000000-0000-4000-8000-000000000001";
   const operations = [
+    { module: "purchases", permission: PERMISSIONS.PURCHASES_VIEW, call: () => PurchaseService.load() },
+    { module: "purchases", permission: PERMISSIONS.PURCHASES_MANAGE, call: () => PurchaseService.send(itemId) },
+    { module: "suppliers", permission: PERMISSIONS.SUPPLIERS_VIEW, call: () => SupplierService.load() },
+    { module: "suppliers", permission: PERMISSIONS.SUPPLIERS_MANAGE, call: () => SupplierService.create({ name: "Fornecedor teste", leadTimeDays: 1, minimumOrder: "0" }) },
     { module: "cash", permission: PERMISSIONS.CASH_VIEW, call: () => CashService.loadDashboard() },
     { module: "cash", permission: PERMISSIONS.CASH_MANAGE, call: () => CashService.createRegister({ code: "TESTE", name: "Caixa teste" }) },
     { module: "dining", permission: PERMISSIONS.DINING_VIEW, call: () => DiningService.listTables() },
