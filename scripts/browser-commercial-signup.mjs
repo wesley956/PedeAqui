@@ -588,8 +588,8 @@ async function verifyOrderJourney(browser) {
 
   await openFixturePage(owner, "/cardapio/produtos/novo");
   await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Novo produto", exact: true }), "Novo produto");
-  const productNameField = owner.getByRole("textbox", { name: "Nome", exact: true });
-  const productPriceField = owner.getByRole("textbox", { name: "Preço", exact: true });
+  const productNameField = owner.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ });
+  const productPriceField = owner.getByRole("textbox", { name: /^Preço(?:\s+Obrigatório)?$/ });
   try {
     await productNameField.pressSequentially(productName);
     await productPriceField.pressSequentially("25,00");
