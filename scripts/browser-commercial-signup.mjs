@@ -450,13 +450,15 @@ const segmentLabels = {
   generic_commerce: "Outro comércio",
 };
 
-async function signupFixture(browser, planKey, businessType = "restaurant") {
-  const email = `commercial-${businessType}-${planKey}-${unique}@example.com`;
-  const shopName = `Loja ${businessType} ${planKey} ${unique}`;
+const planLabels = { essential: "Essencial", professional: "Profissional", management: "Completo" };
+
+async function signupFixture(browser, planKey, businessType = "restaurant", entryPlanKey = planKey) {
+  const email = `commercial-${businessType}-${entryPlanKey}-${planKey}-${unique}@example.com`;
+  const shopName = `Loja ${businessType} ${entryPlanKey} ${planKey} ${unique}`;
   const owner = await pageFor(browser);
   await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
   await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
-  const plan = owner.locator(`a[href^="/cadastro?plan=${planKey}"]`).first();
+  const plan = owner.locator(`a[href^="/cadastro?plan=${entryPlanKey}"]`).first();
   await plan.click();
   await owner.locator('input[name="email"]').fill(email);
   await owner.locator('input[name="password"]').fill(`PedeAqui!${unique}Q7`);
@@ -478,7 +480,7 @@ async function signupFixture(browser, planKey, businessType = "restaurant") {
   try {
     await owner.context().unroute("**/*", allowFixtureRequest);
     await owner.goto(link, { waitUntil: "domcontentloaded" });
-    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === planKey, {
+    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
   } catch {
@@ -503,7 +505,13 @@ async function signupFixture(browser, planKey, businessType = "restaurant") {
   await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
-  assert.equal(await owner.locator('input[name="planKey"]').inputValue(), planKey);
+  const planField = owner.locator('input[name="planKey"]');
+  assert.equal(await planField.inputValue(), entryPlanKey);
+  if (entryPlanKey !== planKey) {
+    const selectedPlan = owner.getByRole("radio", { name: planLabels[planKey] });
+    await selectedPlan.check();
+  }
+  assert.equal(await planField.inputValue(), planKey);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confira antes de criar" }).waitFor();
   await owner.getByRole("button", { name: "Criar e começar teste" }).click();
@@ -528,8 +536,8 @@ const expectedPlans = {
   generic_commerce: { essential: coreModules, professional: professionalModules, management: completeModules },
 };
 
-async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules) {
-  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType);
+async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
+  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
   try {
     const fixture = `${businessType}/${planKey}`;
     const plan = await read(admin.from("plans").select("id,current_version_id").eq("key", planKey).single());
@@ -830,6 +838,8 @@ try {
       }
     }
     console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
+    checks.planChangedDuringSignup = await verifyPlanEntitlements(browser, "restaurant", "essential", coreModules, "management");
+    console.log("COMMERCIAL_SIGNUP_PLAN_CHANGE_OK", JSON.stringify({ from: "management", to: "essential", enabled: checks.planChangedDuringSignup }));
   } else {
     await verifyOrderJourney(browser);
   }
