@@ -68,6 +68,24 @@ describe("stabilization #831 operational observability", () => {
     ]) expect(service).not.toContain(forbidden);
   });
 
+  it("keeps a connection alert until that surface reconnects", () => {
+    const signal = (minute: number, surface: string, outcome: string, state: string) => ({
+      event_name: "px.realtime.connection",
+      occurred_at: new Date(now + minute * 60_000).toISOString(),
+      outcome,
+      metadata: { surface, state },
+    });
+    const events = [
+      signal(4, "orders", "unknown", "connecting"),
+      signal(1, "orders", "failure", "degraded"),
+      signal(3, "orders", "success", "event_applied"),
+      signal(2, "kitchen", "recovered", "connected"),
+      signal(0, "orders", "success", "connected"),
+    ];
+    expect(hasUnrecoveredRealtimeFailure(events)).toBe(true);
+    expect(hasUnrecoveredRealtimeFailure([...events, signal(5, "orders", "success", "connected")])).toBe(false);
+  });
+
   it("distinguishes app, integration and local equipment and links recovery to the right area", () => {
     const service = read("src/server/operations/operational-health-service.ts");
     const indicator = read("src/features/operations/operational-health-indicator.tsx");

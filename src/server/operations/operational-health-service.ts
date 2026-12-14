@@ -127,7 +127,7 @@ export class OperationalHealthService {
     }));
     if (hasUnrecoveredRealtimeFailure(telemetry)) issues.push({
       id: "realtime-degraded", area: "realtime", origin: "integration", severity: "P1", title: "Atualização ao vivo apresentou falha recente",
-      cause: "A última telemetria de Realtime da unidade terminou em estado degradado.", impact: "Mudanças podem aparecer com atraso, embora a reconciliação periódica continue ativa.",
+      cause: "Uma tela da unidade registrou uma falha recente de conexão sem registrar recuperação.", impact: "Mudanças podem aparecer com atraso, embora a reconciliação periódica continue ativa.",
       action: "Confira a internet e aguarde a reconexão automática; não repita ações já confirmadas.",
     });
     const checkoutFailures = checkoutFailureBurst(telemetry);
