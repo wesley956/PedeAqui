@@ -1,5 +1,23 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
+import { PERMISSIONS } from "@/server/access/permissions";
+import { KitchenService } from "@/server/kitchen/kitchen-service";
+import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
+import { StoreModuleStateService } from "@/server/modules/store-module-state-service";
+
+const { authorize, context, createAdminClient } = vi.hoisted(() => {
+  const context = { organizationId: "organization", storeId: "store", userId: "owner" };
+  return { context, authorize: vi.fn(async () => context), createAdminClient: vi.fn() };
+});
+
+vi.mock("server-only", () => ({}));
+vi.mock("@/server/access/authorize", () => ({ authorize }));
+vi.mock("@/lib/supabase/admin", () => ({ createAdminClient }));
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
 
 function read(path: string) {
   return readFileSync(path, "utf8");
@@ -30,6 +48,18 @@ describe("filas operacionais completas", () => {
     expect(service).toContain("chunks(orderIds)");
     expect(board).toContain("Operação acima de 120 pedidos ativos");
     expect(board).toContain("Carregar mais");
+  });
+
+  it("aplica o plano à fila de produção e à projeção de pedidos", async () => {
+    const denial = new ModuleUnavailableError("production", "not_in_plan");
+    const requireModule = vi.spyOn(ModuleAccessService, "require").mockRejectedValueOnce(denial);
+    const productionEnabled = vi.spyOn(StoreModuleStateService, "isAvailableUnderPlan").mockResolvedValueOnce(false);
+    await expect(KitchenService.snapshot()).rejects.toBe(denial);
+    await expect(KitchenService.projection("00000000-0000-4000-8000-000000000001")).resolves.toBeNull();
+    expect(authorize).toHaveBeenCalledWith(PERMISSIONS.ORDERS_VIEW);
+    expect(requireModule).toHaveBeenCalledWith("production", context);
+    expect(productionEnabled).toHaveBeenCalledWith(context.organizationId, context.storeId, "production");
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it("busca clientes no servidor com isolamento e sem preload parcial", () => {

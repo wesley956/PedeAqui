@@ -15,6 +15,9 @@ import { FinanceService } from "@/server/finance/finance-service";
 import { InventoryService } from "@/server/inventory/inventory-service";
 import { RecipeService } from "@/server/inventory/recipe-service";
 import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
+import { DomainVerificationService } from "@/server/platform/domain-verification-service";
+import { EntitlementError } from "@/server/platform/entitlement-service";
+import { ScaleService } from "@/server/platform/scale-service";
 import { PurchaseService } from "@/server/purchases/purchase-service";
 import { SupplierService } from "@/server/purchases/supplier-service";
 import { InvitationService } from "@/server/team/invitation-service";
@@ -67,6 +70,13 @@ describe("commercial module server authorization", () => {
     { module: "inventory", permission: PERMISSIONS.INVENTORY_VIEW, call: () => InventoryService.load() },
     { module: "inventory", permission: PERMISSIONS.INVENTORY_ADJUST, call: () => InventoryService.reconcile({ inventoryItemId: itemId, countedQuantity: "1", reason: "Conferência" }) },
     { module: "inventory", permission: PERMISSIONS.RECIPES_MANAGE, call: () => RecipeService.createVersion({ targetType: "product", targetId: itemId, items: [{ inventoryItemId: itemId, quantity: "1" }] }) },
+    { module: "scale", permission: PERMISSIONS.SCALE_VIEW, call: () => ScaleService.load() },
+    { module: "scale", permission: PERMISSIONS.BRANDING_MANAGE, call: () => ScaleService.configureBranding({ whiteLabelEnabled: false, hidePedeAquiBranding: false }) },
+    { module: "scale", permission: PERMISSIONS.BRANDING_MANAGE, call: () => ScaleService.configureDomain({ hostname: "example.com" }) },
+    { module: "scale", permission: PERMISSIONS.BRANDING_MANAGE, call: () => DomainVerificationService.verify(itemId) },
+    { module: "scale", permission: PERMISSIONS.SCALE_MANAGE, call: () => ScaleService.createGroup({ key: "teste", name: "Grupo teste" }) },
+    { module: "scale", permission: PERMISSIONS.SCALE_MANAGE, call: () => ScaleService.assignStore({ groupId: itemId, storeId: itemId }) },
+    { module: "scale", permission: PERMISSIONS.INTEGRATIONS_MANAGE, call: () => ScaleService.installIntegration({ adapterKey: "teste", environment: "sandbox" }) },
   ] as const;
 
   it.each(operations)("requires $module after the $permission permission", async ({ module, permission, call }) => {
@@ -86,6 +96,17 @@ describe("commercial module server authorization", () => {
     createAdminClient.mockReturnValueOnce({ rpc });
     await expect(FinanceService.createAccount({ name: "Conta teste", accountType: "bank" })).resolves.toEqual({ id: itemId });
     expect(rpc).toHaveBeenCalledWith("financial_create_account_internal", expect.objectContaining({ p_store_id: context.storeId }));
+  });
+
+  it("keeps creating a group subject to the multiunit feature after the scale module is available", async () => {
+    vi.spyOn(ModuleAccessService, "require").mockResolvedValue({} as Awaited<ReturnType<typeof ModuleAccessService.require>>);
+    const rpc = vi.fn().mockResolvedValueOnce({ data: { enabled: false }, error: null });
+    createAdminClient.mockReturnValueOnce({ rpc });
+    await expect(ScaleService.createGroup({ key: "teste", name: "Grupo teste" })).rejects.toBeInstanceOf(EntitlementError);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("organization_entitlement_internal", expect.objectContaining({
+      p_organization_id: context.organizationId,
+      p_feature_key: "scale.multiunit",
+    }));
   });
 
   it("checks team availability in the active store and preserves organization permission scope", async () => {

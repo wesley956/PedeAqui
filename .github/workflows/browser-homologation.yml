@@ -12,7 +12,10 @@ on:
       - "scripts/browser-event-store-closure.mjs"
       - "scripts/prepare-browser-supabase.sh"
       - "supabase/sql/**"
+      - "supabase/migrations/20260910162000_scheduled_product_promotions.sql"
+      - "supabase/migrations/20260911180613_promotion_campaigns_v2.sql"
       - "supabase/migrations/20260915155500_int11_order_creation_channel.sql"
+      - "supabase/migrations/20260924064200_saas_06_private_promotion_schedule_rpc.sql"
       - "supabase/migrations/20261111224213_public_item_notes_setting.sql"
       - "supabase/tests/browser_public_fixture.sql"
       - "supabase/tests/browser_subscription_activation.sql"
@@ -113,7 +116,12 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --plans
 
+      - name: Verify scheduled promotion pricing on disposable services
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --promotions
+
       - name: Validate commercial signup, checkout and delivery in WebKit
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --webkit
 
       - name: Verify event closure and reopening on real public pages
