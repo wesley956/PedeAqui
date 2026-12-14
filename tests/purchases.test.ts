@@ -67,10 +67,15 @@ describe("purchase transaction contracts", () => {
 
 describe("purchase application authorization", () => {
   it("authorizes before admin/service-role data access", () => {
-    expect(purchaseService).toContain("authorize(permissions.purchases_view)");
-    expect(purchaseService.indexOf("authorize(permissions.purchases_view)")).toBeLessThan(purchaseService.indexOf("createadminclient()"));
-    expect(supplierService).toContain("authorize(permissions.suppliers_view)");
-    expect(supplierService.indexOf("authorize(permissions.suppliers_view)")).toBeLessThan(supplierService.indexOf("createadminclient()"));
+    const gates = [
+      [purchaseService, 'requirewithpermission("purchases",permissions.purchases_view)'],
+      [supplierService, 'requirewithpermission("suppliers",permissions.suppliers_view)'],
+    ];
+    for (const [service, gate] of gates) {
+      const compact = service.replace(/\s+/g, "");
+      expect(compact).toContain(gate);
+      expect(compact.indexOf(gate)).toBeLessThan(compact.indexOf("createadminclient()"));
+    }
   });
 
   it("keeps restock suggestions advisory instead of auto-ordering", () => {
