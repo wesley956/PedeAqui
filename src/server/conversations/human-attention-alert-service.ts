@@ -1,8 +1,8 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { customerAttentionSnapshot, type CustomerAttentionCandidate } from "@/server/conversations/human-attention-policy";
 
 function requireStoreId(storeId: string | null) {
@@ -21,7 +21,7 @@ export class HumanAttentionAlertService {
   }
 
   static async snapshot(expectedStoreId?: string | null) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     const storeId = requireStoreId(context.storeId);
     if (expectedStoreId && expectedStoreId !== storeId) throw new Error("Store context changed");
     const admin = createAdminClient();

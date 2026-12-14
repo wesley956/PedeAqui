@@ -18,10 +18,10 @@ const mediaRoute = read("src/app/api/conversations/[conversationId]/media/[media
 
 describe("WPP-12 Inbox RBAC, tenant isolation and minimization", () => {
   it("keeps view, reply and handoff as separate operational permissions", () => {
-    expect(conversationService).toContain("authorize(PERMISSIONS.CONVERSATIONS_VIEW)");
-    expect(conversationService).toContain("authorize(PERMISSIONS.CONVERSATIONS_REPLY)");
-    expect(conversationService).toContain("authorize(PERMISSIONS.CONVERSATIONS_MANAGE)");
-    expect(claimService).toContain("authorize(PERMISSIONS.CONVERSATIONS_MANAGE)");
+    expect(conversationService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW)');
+    expect(conversationService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_REPLY)');
+    expect(conversationService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE)');
+    expect(claimService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE)');
 
     const sendText = conversationService.slice(
       conversationService.indexOf("static async sendAgentText"),
@@ -59,7 +59,7 @@ describe("WPP-12 Inbox RBAC, tenant isolation and minimization", () => {
   });
 
   it("keeps private media scoped by permission, organization, store, conversation and media id", () => {
-    expect(mediaService).toContain("authorize(PERMISSIONS.CONVERSATIONS_VIEW)");
+    expect(mediaService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW)');
     for (const scope of [
       '.eq("id", mediaId)',
       '.eq("conversation_id", conversationId)',

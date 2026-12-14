@@ -44,7 +44,7 @@ function entitlementFeatureKey(moduleKey: ModuleKey) {
   return MODULE_CATALOG[moduleKey].entitlementFeatureKey ?? `module.${moduleKey}`;
 }
 
-async function entitlementMap(organizationId: string) {
+const entitlementMap = cache(async (organizationId: string) => {
   const result = new Map<ModuleKey, boolean>();
   const admin = createAdminClient();
 
@@ -82,7 +82,7 @@ async function entitlementMap(organizationId: string) {
   }));
 
   return result;
-}
+});
 
 const loadStoreModuleRows = cache(async (organizationId: string, storeId: string) => {
   const supabase = await createClient();
