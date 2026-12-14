@@ -641,6 +641,8 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
 async function prepareOrderFixture(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
 
+  const clientErrors = [];
+  owner.on("pageerror", error => clientErrors.push({ name: error.name, message: error.message.slice(0, 300) }));
   await openFixturePage(owner, "/cardapio/produtos/novo");
   const productNameField = owner.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ });
   const productPriceField = owner.getByRole("textbox", { name: /^Preço(?:\s+Obrigatório)?$/ });
@@ -663,7 +665,11 @@ async function prepareOrderFixture(browser) {
     }
   } catch (error) {
     const editorFields = await owner.locator("main input[name]").evaluateAll(fields => fields.map(field => field.name));
-    console.log("PRODUCT_EDITOR_FIXTURE_STATE", JSON.stringify({ path: new URL(owner.url()).pathname, editorFields }));
+    const headings = await owner.getByRole("heading").allTextContents();
+    const mainText = await owner.locator("main").evaluateAll(elements => elements[0]?.innerText.slice(0, 350) ?? null);
+    console.log("PRODUCT_EDITOR_FIXTURE_STATE", JSON.stringify({
+      path: new URL(owner.url()).pathname, editorFields, headings, mainText, clientErrors,
+    }));
     throw error;
   }
   await owner.getByRole("button", { name: "Salvar produto" }).click();
