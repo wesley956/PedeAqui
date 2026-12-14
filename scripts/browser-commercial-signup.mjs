@@ -637,9 +637,35 @@ async function prepareOrderFixture(browser) {
   return { owner, store };
 }
 
+async function verifyCheckoutErrorFocus(browser, store) {
+  const shopper = await pageFor(browser);
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.getByRole("textbox", { name: "WhatsApp", exact: true }).fill("123");
+    await shopper.getByRole("textbox", { name: "Nome", exact: true }).fill("Cliente Validação");
+    await shopper.getByRole("radio", { name: /Dinheiro/ }).check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await shopper.waitForURL(url => url.searchParams.get("erro") === "invalid_phone");
+    const field = shopper.locator('input[name="phone"][aria-invalid="true"]:focus');
+    await field.waitFor();
+    const description = await field.getAttribute("aria-describedby");
+    assert.ok(description?.split(" ").includes("erro-dados"));
+    assert.equal(await shopper.locator("#erro-dados").innerText(), "Informe um WhatsApp válido.");
+    const persistedOrders = await read(admin.from("orders").select("id").eq("store_id", store.id));
+    assert.deepEqual(persistedOrders, []);
+    checks.invalidPhoneFocusedAndDescribed = true;
+  } finally {
+    await shopper.context().close();
+  }
+}
+
 async function verifyOrderJourney(browser) {
   const { owner, store } = await prepareOrderFixture(browser);
   await verifySoldOutCart(browser, store);
+  await verifyCheckoutErrorFocus(browser, store);
 
   const customer = await pageFor(browser);
   await openFixturePage(customer, `/m/${store.slug}`);
