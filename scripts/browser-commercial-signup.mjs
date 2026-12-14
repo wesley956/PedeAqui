@@ -497,9 +497,9 @@ async function signupFixture(browser, planKey, businessType = "restaurant") {
   });
   checks.instagramAttributionPersisted = true;
 
-  await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
+  await owner.getByLabel("Nome da empresa").pressSequentially(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
-  await owner.getByLabel("Nome da unidade").fill(shopName);
+  await owner.getByLabel("Nome da unidade").pressSequentially(shopName);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
   await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
