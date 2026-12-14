@@ -169,7 +169,7 @@ function observeTransitions(operator, store, order, transitions) {
 }
 
 async function placeCardPickup(customer, store, { name, phone, method }) {
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.getByRole("button", { name: /^Retirada/ }).click();
@@ -239,7 +239,7 @@ async function verifyPriceChangeAtConfirmation(browser, store) {
   const ordersForCustomer = () => read(admin.from("orders").select("total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("customer_name_snapshot", customerName));
   try {
-    await shopper.goto(`${app}/m/${store.slug}`);
+    await openFixturePage(shopper, `/m/${store.slug}`);
     await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
     await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
     await shopper.getByRole("button", { name: /^Retirada/ }).click();
@@ -340,7 +340,7 @@ async function verifyReturningCustomer(customer, store, pickupOrderId) {
     ...address, organization_id: store.organization_id, customer_id: pickup.customer_id,
     city: "São Paulo", state: "SP", district: "Centro", postal_code: "01001000",
   }))));
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.getByText(/Que bom te ver de novo/).waitFor();
@@ -536,7 +536,7 @@ async function verifyOrderJourney(browser) {
   await verifySoldOutCart(browser, store);
 
   const customer = await pageFor(browser);
-  await customer.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(customer, `/m/${store.slug}`);
   await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await customer.waitForURL(`**/m/${store.slug}/checkout`);
@@ -668,7 +668,7 @@ async function verifyOrderJourney(browser) {
     ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
   }, { onConflict: "store_id" }));
   const recipient = await pageFor(browser);
-  await recipient.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(recipient, `/m/${store.slug}`);
   await recipient.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await recipient.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
   await recipient.getByRole("button", { name: /^Entrega/ }).click();
