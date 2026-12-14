@@ -624,7 +624,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
   }
 }
 
-async function verifyOrderJourney(browser) {
+async function prepareOrderFixture(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
 
   await owner.goto(`${app}/cardapio/produtos/novo`);
@@ -633,6 +633,11 @@ async function verifyOrderJourney(browser) {
   await owner.getByRole("button", { name: "Salvar produto" }).click();
   await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
   await preparePickup(store);
+  return { owner, store };
+}
+
+async function verifyOrderJourney(browser) {
+  const { owner, store } = await prepareOrderFixture(browser);
   await verifySoldOutCart(browser, store);
 
   const customer = await pageFor(browser);
@@ -870,7 +875,6 @@ async function verifyOrderJourney(browser) {
   await cardCustomer.context().close();
   await verifyReturningCustomer(customer, store, orders[0].id);
   await verifyPriceChangeAtConfirmation(browser, store);
-  await verifyScheduledPromotion(browser, store);
   await verifyPixProviderVisibility(browser, store);
   await verifyRepeatedOptions(browser, store);
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
@@ -878,6 +882,7 @@ async function verifyOrderJourney(browser) {
 
 const browser = await chromium.launch();
 const verifyPlans = process.argv.includes("--plans");
+const verifyPromotions = process.argv.includes("--promotions");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -891,12 +896,17 @@ try {
     console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
     checks.planChangedDuringSignup = await verifyPlanEntitlements(browser, "restaurant", "essential", coreModules, "management");
     console.log("COMMERCIAL_SIGNUP_PLAN_CHANGE_OK", JSON.stringify({ from: "management", to: "essential", enabled: checks.planChangedDuringSignup }));
+  } else if (verifyPromotions) {
+    const { owner, store } = await prepareOrderFixture(browser);
+    await owner.context().close();
+    await verifyScheduledPromotion(browser, store);
+    console.log("COMMERCIAL_PROMOTION_OK", JSON.stringify(checks));
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const evidenceName = verifyPlans ? "commercial-plan-signup.json" : "commercial-signup.json";
+  const evidenceName = verifyPlans ? "commercial-plan-signup.json" : verifyPromotions ? "commercial-promotion.json" : "commercial-signup.json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }
