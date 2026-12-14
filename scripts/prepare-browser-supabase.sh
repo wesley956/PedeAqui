@@ -55,7 +55,8 @@ psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/2
 for promotion_migration in \
   20260910162000_scheduled_product_promotions.sql \
   20260911180613_promotion_campaigns_v2.sql \
-  20260924064200_saas_06_private_promotion_schedule_rpc.sql; do
+  20260924064200_saas_06_private_promotion_schedule_rpc.sql \
+  20261214221346_suppress_legacy_prices_for_scheduled_promotions.sql; do
   psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/$promotion_migration" >/dev/null
 done
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_public_fixture.sql" >/dev/null
