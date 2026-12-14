@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { ExternalDeliveryPolicyService } from "@/server/delivery/external-delivery-policy-service";
 
 const uuid = z.string().uuid();
@@ -35,7 +36,7 @@ async function hasPermission(permission: PermissionKey, context: Awaited<ReturnT
 
 export class DeliveryOperationsService {
   static async loadOperations() {
-    const context = await authorize(PERMISSIONS.DELIVERY_ASSIGN);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_ASSIGN);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const [driversResult, ordersResult, deliveriesResult, canManageDrivers] = await Promise.all([
@@ -70,7 +71,7 @@ export class DeliveryOperationsService {
   }
 
   static async loadDriverView() {
-    const context = await authorize(PERMISSIONS.DELIVERY_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_VIEW);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const { data: driver, error: driverError } = await admin.from("drivers")
@@ -159,7 +160,7 @@ export class DeliveryOperationsService {
 
   static async createDriver(input: z.input<typeof driverInput>) {
     const values = driverInput.parse(input);
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_MANAGE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("delivery_create_driver_internal", {
@@ -177,7 +178,7 @@ export class DeliveryOperationsService {
   static async updateDriver(driverId: string, input: z.input<typeof driverUpdate>) {
     const id = uuid.parse(driverId);
     const values = driverUpdate.parse(input);
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_MANAGE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const { data: scoped, error: scopedError } = await admin.from("drivers").select("id")
@@ -199,10 +200,10 @@ export class DeliveryOperationsService {
 
   static async markWaiting(orderId: string, key: string = randomUUID()) {
     const id = uuid.parse(orderId);
-    await ExternalDeliveryPolicyService.assertInternalOwnership(id);
     const safeKey = idempotency.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_ASSIGN);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_ASSIGN);
     const storeId = requireStore(context.storeId);
+    await ExternalDeliveryPolicyService.assertInternalOwnership(id);
     const admin = createAdminClient();
     const { data: order, error: readError } = await admin.from("orders").select("id")
       .eq("id", id).eq("organization_id", context.organizationId).eq("store_id", storeId).eq("fulfillment_type", "delivery").maybeSingle();
@@ -215,11 +216,11 @@ export class DeliveryOperationsService {
 
   static async assign(orderId: string, driverId: string, reason: string | null, key: string = randomUUID()) {
     const order = uuid.parse(orderId);
-    await ExternalDeliveryPolicyService.assertInternalOwnership(order);
     const driver = uuid.parse(driverId);
     const safeKey = idempotency.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_ASSIGN);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_ASSIGN);
     const storeId = requireStore(context.storeId);
+    await ExternalDeliveryPolicyService.assertInternalOwnership(order);
     const admin = createAdminClient();
     const [orderResult, driverResult] = await Promise.all([
       admin.from("orders").select("id").eq("id", order).eq("organization_id", context.organizationId).eq("store_id", storeId).eq("fulfillment_type", "delivery").maybeSingle(),
@@ -241,10 +242,10 @@ export class DeliveryOperationsService {
 
   static async selfClaim(orderId: string, key: string = randomUUID()) {
     const order = uuid.parse(orderId);
-    await ExternalDeliveryPolicyService.assertInternalOwnership(order);
     const safeKey = idempotency.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_UPDATE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_UPDATE);
     const storeId = requireStore(context.storeId);
+    await ExternalDeliveryPolicyService.assertInternalOwnership(order);
     const admin = createAdminClient();
     const { data: scoped, error: scopedError } = await admin.from("orders").select("id")
       .eq("id", order).eq("organization_id", context.organizationId).eq("store_id", storeId)
@@ -264,7 +265,7 @@ export class DeliveryOperationsService {
     const id = uuid.parse(deliveryId);
     const state = transition.parse(toState);
     const safeKey = idempotency.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_UPDATE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_UPDATE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const { data: delivery, error: deliveryError } = await admin.from("deliveries")
@@ -275,6 +276,7 @@ export class DeliveryOperationsService {
 
     const canOperateAll = await hasPermission(PERMISSIONS.DELIVERY_ASSIGN, context);
     if (!canOperateAll) {
+      await ModuleAccessService.require("driver", context);
       const { data: driver, error: driverError } = await admin.from("drivers").select("user_id")
         .eq("id", delivery.driver_id).eq("organization_id", context.organizationId).eq("store_id", storeId).maybeSingle();
       if (driverError) throw driverError;

@@ -29,7 +29,7 @@ describe("delivery operations center", () => {
   it("moves driver maintenance to a delivery.manage scoped Settings read", () => {
     expect(page).not.toContain("DriverCreateForm");
     expect(page).not.toContain("DriverUpdateForm");
-    expect(driverSettings).toContain("authorize(PERMISSIONS.DELIVERY_MANAGE)");
+    expect(driverSettings).toContain('requireWithPermission("driver", PERMISSIONS.DELIVERY_MANAGE)');
   });
 
   it("keeps responsive and touch-friendly controls", () => {
