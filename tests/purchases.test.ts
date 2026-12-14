@@ -70,7 +70,7 @@ describe("purchase application authorization", () => {
     const gates = [
       [purchaseService, 'requirewithpermission("purchases",permissions.purchases_view)'],
       [supplierService, 'requirewithpermission("suppliers",permissions.suppliers_view)'],
-    ];
+    ] as const;
     for (const [service, gate] of gates) {
       const compact = service.replace(/\s+/g, "");
       expect(compact).toContain(gate);
