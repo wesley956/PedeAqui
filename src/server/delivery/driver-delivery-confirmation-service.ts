@@ -5,6 +5,7 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
 const uuid = z.string().uuid();
 const idempotency = z.string().trim().min(8).max(220);
@@ -46,7 +47,7 @@ export class DriverDeliveryConfirmationService {
     const id = uuid.parse(deliveryId);
     const values = confirmationSchema.parse(input);
     const safeKey = idempotency.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_UPDATE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_UPDATE);
     if (!context.storeId) throw new Error("Uma unidade ativa é necessária");
 
     const admin = createAdminClient();
@@ -60,6 +61,7 @@ export class DriverDeliveryConfirmationService {
     if (!delivery?.driver_id) throw new Error("Entrega não encontrada ou sem entregador");
 
     if (!(await canOperateAllDeliveries(context))) {
+      await ModuleAccessService.require("driver", context);
       const { data: driver, error: driverError } = await admin.from("drivers")
         .select("user_id")
         .eq("id", delivery.driver_id)

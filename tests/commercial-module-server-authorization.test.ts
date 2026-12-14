@@ -6,6 +6,9 @@ import { ConversationClaimService } from "@/server/conversations/conversation-cl
 import { ConversationMediaService } from "@/server/conversations/conversation-media-service";
 import { ConversationService } from "@/server/conversations/conversation-service";
 import { ConversationSettingsService } from "@/server/conversations/settings-service";
+import { DeliveryOperationsService } from "@/server/delivery/delivery-operations-service";
+import { DriverMobileAccessService } from "@/server/delivery/driver-mobile-access-service";
+import { RouteTrackingService } from "@/server/delivery/route-tracking-service";
 import { DiningService } from "@/server/dining/dining-service";
 import { FinanceReadService } from "@/server/finance/finance-read-service";
 import { FinanceService } from "@/server/finance/finance-service";
@@ -44,6 +47,13 @@ describe("commercial module server authorization", () => {
     { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_MANAGE, call: () => ConversationClaimService.assume(itemId) },
     { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_REPLY, call: () => ConversationService.sendAgentText({ conversationId: itemId, body: "Teste de homologação" }) },
     { module: "conversations", permission: PERMISSIONS.INTEGRATIONS_MANAGE, call: () => ConversationSettingsService.load() },
+    { module: "deliveries", permission: PERMISSIONS.DELIVERY_ASSIGN, call: () => DeliveryOperationsService.loadOperations() },
+    { module: "deliveries", permission: PERMISSIONS.DELIVERY_ASSIGN, call: () => DeliveryOperationsService.markWaiting(itemId) },
+    { module: "deliveries", permission: PERMISSIONS.DELIVERY_ASSIGN, call: () => DeliveryOperationsService.assign(itemId, itemId, null) },
+    { module: "driver", permission: PERMISSIONS.DELIVERY_VIEW, call: () => DeliveryOperationsService.loadDriverView() },
+    { module: "driver", permission: PERMISSIONS.DELIVERY_UPDATE, call: () => DeliveryOperationsService.selfClaim(itemId) },
+    { module: "driver", permission: PERMISSIONS.DELIVERY_MANAGE, call: () => DriverMobileAccessService.createInvitation({ driverId: itemId }) },
+    { module: "driver", permission: PERMISSIONS.DELIVERY_UPDATE, call: () => RouteTrackingService.startForDelivery(itemId) },
     { module: "purchases", permission: PERMISSIONS.PURCHASES_VIEW, call: () => PurchaseService.load() },
     { module: "purchases", permission: PERMISSIONS.PURCHASES_MANAGE, call: () => PurchaseService.send(itemId) },
     { module: "suppliers", permission: PERMISSIONS.SUPPLIERS_VIEW, call: () => SupplierService.load() },
