@@ -80,7 +80,7 @@ try {
   results.push("expired event closure restores normal operation without editing store settings");
   await visit(`/m/${slug}/produto/${productId}`);
   await page.getByRole("button", { name: /^Adicionar\s+R\$/ }).click();
-  await page.waitForURL(`**/m/${slug}/carrinho`);
+  await page.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
   const nextOpeningDay = (new Date().getUTCDay() + 2) % 7;
   const outsideHours = `store_id=eq.${storeId}&weekday=neq.${nextOpeningDay}`;
   await patch("store_hours", outsideHours, { active: false }, 12);
