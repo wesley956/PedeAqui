@@ -571,7 +571,8 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
 async function verifyOrderJourney(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
 
-  await owner.goto(`${app}/cardapio/produtos/novo`);
+  await openFixturePage(owner, "/cardapio/produtos/novo");
+  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Novo produto", exact: true }), "Novo produto");
   await owner.locator('input[name="name"]').fill(productName);
   await owner.locator('input[name="price"]').fill("25,00");
   await owner.getByRole("button", { name: "Salvar produto" }).click();
