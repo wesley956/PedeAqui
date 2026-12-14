@@ -444,9 +444,15 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   });
 }
 
-async function signupFixture(browser, planKey) {
-  const email = `commercial-${planKey}-${unique}@example.com`;
-  const shopName = `Loja ${planKey} ${unique}`;
+const segmentLabels = {
+  restaurant: "Restaurante / Lanchonete",
+  gas: "Revenda de gás",
+  generic_commerce: "Outro comércio",
+};
+
+async function signupFixture(browser, planKey, businessType = "restaurant") {
+  const email = `commercial-${businessType}-${planKey}-${unique}@example.com`;
+  const shopName = `Loja ${businessType} ${planKey} ${unique}`;
   const owner = await pageFor(browser);
   await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
   await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
@@ -494,6 +500,7 @@ async function signupFixture(browser, planKey) {
   await owner.getByLabel("Nome da unidade").fill(shopName);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
+  await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
   assert.equal(await owner.locator('input[name="planKey"]').inputValue(), planKey);
@@ -502,7 +509,8 @@ async function signupFixture(browser, planKey) {
   await owner.getByRole("button", { name: "Criar e começar teste" }).click();
   await owner.waitForURL(url => url.pathname === "/dashboard");
 
-  const store = await read(admin.from("stores").select("id,organization_id,slug").eq("name", shopName).single());
+  const store = await read(admin.from("stores").select("id,organization_id,slug,business_type").eq("name", shopName).single());
+  assert.equal(store.business_type, businessType);
   const subscription = await read(admin.from("organization_subscriptions")
     .select("status,trial_ends_at,plan_id,plan_version_id").eq("organization_id", store.organization_id).single());
   assert.equal(subscription.status, "trialing");
@@ -513,26 +521,33 @@ async function signupFixture(browser, planKey) {
 
 const coreModules = ["dashboard", "orders", "catalog", "customers", "settings"];
 const professionalModules = [...coreModules, "conversations", "deliveries", "driver", "growth", "production"];
+const completeModules = [...professionalModules, "pdv", "cash", "finance", "inventory", "suppliers", "purchases", "team", "scale"];
 const expectedPlans = {
-  essential: coreModules,
-  professional: professionalModules,
-  management: [...professionalModules, "pdv", "cash", "dining", "finance", "inventory", "suppliers", "purchases", "team", "scale"],
+  restaurant: { essential: coreModules, professional: professionalModules, management: [...completeModules, "dining"] },
+  gas: { essential: coreModules, professional: [...professionalModules, "gas_containers"], management: [...completeModules, "gas_containers"] },
+  generic_commerce: { essential: coreModules, professional: professionalModules, management: completeModules },
 };
 
-async function verifyPlanEntitlements(browser, planKey, expectedModules) {
-  const { owner, store, subscription } = await signupFixture(browser, planKey);
+async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules) {
+  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType);
   try {
+    const fixture = `${businessType}/${planKey}`;
     const plan = await read(admin.from("plans").select("id,current_version_id").eq("key", planKey).single());
-    assert.equal(subscription.plan_id, plan.id, `Wrong subscription plan for ${planKey}`);
-    assert.equal(subscription.plan_version_id, plan.current_version_id, `Wrong subscription version for ${planKey}`);
+    assert.equal(subscription.plan_id, plan.id, `Wrong subscription plan for ${fixture}`);
+    assert.equal(subscription.plan_version_id, plan.current_version_id, `Wrong subscription version for ${fixture}`);
     const modules = await read(admin.from("store_modules").select("module_key,enabled")
       .eq("organization_id", store.organization_id).eq("store_id", store.id));
     const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
-    assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${planKey}`);
-    for (const [module, pathname, heading] of [
+    assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${fixture}`);
+    const segmentRoutes = [
+      ["dining", "/salao", "Salão e mesas"], ["gas_containers", "/vasilhames", "Vasilhames"],
+    ];
+    const restaurantRoutes = [
       ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
       ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"], ["fiscal", "/fiscal", "Fiscal"],
-    ]) {
+    ];
+    const routes = businessType === "restaurant" ? [...restaurantRoutes, ...segmentRoutes] : segmentRoutes;
+    for (const [module, pathname, heading] of routes) {
       const allowed = expectedModules.includes(module);
       await Promise.all([
         owner.waitForURL(url => allowed
@@ -807,8 +822,12 @@ const verifyPlans = process.argv.includes("--plans");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
-    for (const [planKey, expectedModules] of Object.entries(expectedPlans)) {
-      checks.planEntitlements[planKey] = await verifyPlanEntitlements(browser, planKey, expectedModules);
+    for (const [businessType, plans] of Object.entries(expectedPlans)) {
+      const segmentResults = {};
+      checks.planEntitlements[businessType] = segmentResults;
+      for (const [planKey, expectedModules] of Object.entries(plans)) {
+        segmentResults[planKey] = await verifyPlanEntitlements(browser, businessType, planKey, expectedModules);
+      }
     }
     console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
   } else {
