@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { useFormStatus } from "react-dom";
 import { FallbackImage } from "@/components/ui/fallback-image";
 import { CheckoutInput } from "@/features/checkout/checkout-input";
@@ -70,7 +70,7 @@ export type ExpressCheckoutProps = {
   totals: { subtotalCents: number; discountCents: number; deliveryFeeCents: number; totalCents: number; quotedDelivery: boolean };
   minimumOrderCents: number;
   minimumMissingCents: number;
-  error: { block: ExpressBlock; message: string } | null;
+  error: { block: ExpressBlock; message: string; field?: "phone" | "localDateTime" | "email" | "changeFor" } | null;
 };
 
 /**
@@ -84,7 +84,9 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
   const initialMode = defaults.fulfillment ?? (props.allowDelivery ? "delivery" : "pickup");
   const [mode, setMode] = useState<"delivery" | "pickup">(initialMode);
   const [savedChoice, setSavedChoice] = useState<string>(props.savedAddresses.length > 0 && !defaults.street ? String(props.savedAddresses[0]?.index ?? "new") : "new");
-  const [when, setWhen] = useState<"asap" | "scheduled">(props.allowScheduling !== false && defaults.scheduledLocal ? "scheduled" : "asap");
+  const [when, setWhen] = useState<"asap" | "scheduled">(
+    props.allowScheduling !== false && (defaults.scheduledLocal || error?.field === "localDateTime") ? "scheduled" : "asap",
+  );
   const [payment, setPayment] = useState<string | null>(defaults.paymentValue);
   const errorRef = useRef<HTMLElement | null>(null);
   const restoreDraftRef = useRef<(() => void) | null>(null);
@@ -127,9 +129,12 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
   }
 
   useEffect(() => {
-    if (!error) return;
+    const section = errorRef.current;
+    if (!error || !section) return;
+    const target = section.querySelector<HTMLElement>('[aria-invalid="true"]') ?? section;
+    if (error.block !== "resumo") target.focus({ preventScroll: true });
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    errorRef.current?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+    target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   }, [error]);
 
   // O total confirmado é o que o servidor já calculou. Se a entrega ainda não foi calculada para este endereço,
@@ -145,6 +150,8 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
   // Nome acessível com o valor, ex.: "Confirmar pedido · R$ 45,00".
   const confirmName = knownTotal === null ? "Calcular total e revisar antes de enviar" : hostedCheckout ? `Confirmar e pagar online · ${money(shownTotal)}` : pixSelected ? `Confirmar e pagar com Pix · ${money(shownTotal)}` : `Confirmar pedido · ${money(shownTotal)}`;
 
+  const errorId = error && error.block !== "resumo" ? `erro-${error.block}` : undefined;
+  const paymentErrorField = error?.field === "email" || error?.field === "changeFor" ? error.field : undefined;
   const block = (id: ExpressBlock, title: ReactNode, body: ReactNode, extra?: ReactNode) => {
     const failed = error?.block === id;
     return (
@@ -153,10 +160,12 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
         ref={failed ? (node) => { errorRef.current = node; } : undefined}
         className={`${styles.block} ${failed ? styles.blockError : ""}`}
         aria-labelledby={`titulo-${id}`}
+        aria-describedby={failed ? errorId : undefined}
+        tabIndex={failed ? -1 : undefined}
       >
         <h2 id={`titulo-${id}`} className={styles.blockTitle}>{title}{extra}</h2>
         {body}
-        {failed && error ? <p className={styles.errorText} role="alert">{error.message}</p> : null}
+        {failed && error ? <p id={errorId} className={styles.errorText} role="alert">{error.message}</p> : null}
       </section>
     );
   };
@@ -239,7 +248,7 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
 
       {block("dados", "Seus dados", <>
         {props.returningName ? <p className={styles.okBox}>Que bom te ver de novo, {props.returningName}!{props.savedAddresses.length > 0 ? " Seu endereço salvo já está aqui." : ""}</p> : null}
-        <Field label="WhatsApp" name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={defaults.phone} placeholder="(19) 99999-9999" help="Para avisar sobre o pedido." required />
+        <Field label="WhatsApp" name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={defaults.phone} placeholder="(19) 99999-9999" help="Para avisar sobre o pedido." errorId={error?.field === "phone" ? errorId : undefined} required />
         <Field label="Nome" name="name" autoComplete="name" defaultValue={defaults.name} placeholder="Como podemos te chamar?" required />
       </>)}
 
@@ -302,6 +311,7 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
             defaultChangeFor={defaults.changeFor}
             fulfillmentType={mode}
             pixEmail={defaults.email}
+            fieldError={paymentErrorField && errorId ? { field: paymentErrorField, id: errorId } : undefined}
             onSelect={setPayment}
             groupsClassName={styles.payGroups}
             groupClassName={styles.payGroup}
@@ -324,7 +334,7 @@ export function ExpressCheckoutForm(props: ExpressCheckoutProps) {
           <button type="button" aria-pressed={when === "asap"} onClick={() => setWhen("asap")}><strong>Agora</strong><span>{mode === "delivery" ? props.deliveryEta : "Assim que ficar pronto"}</span></button>
           <button type="button" aria-pressed={when === "scheduled"} onClick={() => setWhen("scheduled")}><strong>Agendar</strong><span>Escolha dia e hora</span></button>
         </div>
-        {when === "scheduled" ? <Field label="Data e hora" name="localDateTime" type="datetime-local" defaultValue={defaults.scheduledLocal} required /> : null}
+        {when === "scheduled" ? <Field label="Data e hora" name="localDateTime" type="datetime-local" defaultValue={defaults.scheduledLocal} errorId={error?.field === "localDateTime" ? errorId : undefined} required /> : null}
       </>) : null}
 
       {props.benefits ? block("cupom", "Cupom", <>
@@ -388,8 +398,15 @@ function ActionButton({ action, className, children }: { action: (formData: Form
   return <button type="submit" formAction={action} formNoValidate className={className} disabled={pending}>{children}</button>;
 }
 
-function Field({ label, help, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string; help?: string }) {
-  return <label className={styles.field}><span>{label}</span><CheckoutInput {...input} label={label} className={styles.input} />{help ? <small className={styles.help}>{help}</small> : null}</label>;
+function Field({ label, help, errorId, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string; help?: string; errorId?: string }) {
+  const labelId = useId();
+  const helpId = help ? `${labelId}-help` : undefined;
+  const description = [errorId, helpId].filter(Boolean).join(" ") || undefined;
+  return <label className={styles.field}>
+    <span id={labelId}>{label}</span>
+    <CheckoutInput {...input} label={label} className={styles.input} aria-labelledby={labelId} aria-invalid={errorId ? true : undefined} aria-describedby={description} />
+    {help ? <small id={helpId} className={styles.help}>{help}</small> : null}
+  </label>;
 }
 
 function PlusIcon() { return <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>; }

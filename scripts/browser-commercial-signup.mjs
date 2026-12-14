@@ -261,7 +261,18 @@ async function verifyPriceChangeAtConfirmation(browser, store) {
     await setPrice(2900);
     await oldTotal.click();
     const newTotal = shopper.getByRole("button", { name: /Confirmar pedido.*29,00/ });
-    await newTotal.waitFor();
+    try {
+      await newTotal.waitFor();
+    } catch (error) {
+      const url = new URL(shopper.url());
+      const shownTotal = await shopper.locator('input[name="expectedTotalCents"]').evaluateAll(fields =>
+        fields[0]?.value ?? null);
+      console.log("CHECKOUT_REPRICE_FIXTURE_STATE", JSON.stringify({
+        path: url.pathname, checkoutError: url.searchParams.get("erro"), shownTotal,
+        orderCount: (await ordersForCustomer()).length,
+      }));
+      throw error;
+    }
     assert.deepEqual(await ordersForCustomer(), []);
     await newTotal.click();
     await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
@@ -631,14 +642,25 @@ async function prepareOrderFixture(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
 
   await openFixturePage(owner, "/cardapio/produtos/novo");
-  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Novo produto", exact: true }), "Novo produto");
   const productNameField = owner.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ });
   const productPriceField = owner.getByRole("textbox", { name: /^Preço(?:\s+Obrigatório)?$/ });
+  const readError = owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+  await owner.waitForLoadState("load");
   try {
-    await productNameField.pressSequentially(productName);
-    await productPriceField.pressSequentially("25,00");
-    assert.equal(await productNameField.inputValue(), productName);
-    assert.equal(await productPriceField.inputValue(), "25,00");
+    for (let attempt = 0; ; attempt++) {
+      await waitForOperatorControl(owner, productNameField, "Nome do produto");
+      try {
+        await productNameField.fill(productName, { timeout: 5000 });
+        await productPriceField.fill("25,00", { timeout: 5000 });
+        assert.equal(await productNameField.inputValue(), productName);
+        assert.equal(await productPriceField.inputValue(), "25,00");
+        break;
+      } catch (error) {
+        if (attempt >= 2 || !await readError.isVisible()) throw error;
+        await openFixturePage(owner, "/cardapio/produtos/novo");
+        await owner.waitForLoadState("load");
+      }
+    }
   } catch (error) {
     const editorFields = await owner.locator("main input[name]").evaluateAll(fields => fields.map(field => field.name));
     console.log("PRODUCT_EDITOR_FIXTURE_STATE", JSON.stringify({ path: new URL(owner.url()).pathname, editorFields }));
@@ -650,9 +672,35 @@ async function prepareOrderFixture(browser) {
   return { owner, store };
 }
 
+async function verifyCheckoutErrorFocus(browser, store) {
+  const shopper = await pageFor(browser);
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.getByRole("textbox", { name: "WhatsApp", exact: true }).fill("123");
+    await shopper.getByRole("textbox", { name: "Nome", exact: true }).fill("Cliente Validação");
+    await shopper.getByRole("radio", { name: /Dinheiro/ }).check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await shopper.waitForURL(url => url.searchParams.get("erro") === "invalid_phone");
+    const field = shopper.locator('input[name="phone"][aria-invalid="true"]:focus');
+    await field.waitFor();
+    const description = await field.getAttribute("aria-describedby");
+    assert.ok(description?.split(" ").includes("erro-dados"));
+    assert.equal(await shopper.locator("#erro-dados").innerText(), "Informe um WhatsApp válido.");
+    const persistedOrders = await read(admin.from("orders").select("id").eq("store_id", store.id));
+    assert.deepEqual(persistedOrders, []);
+    checks.invalidPhoneFocusedAndDescribed = true;
+  } finally {
+    await shopper.context().close();
+  }
+}
+
 async function verifyOrderJourney(browser) {
   const { owner, store } = await prepareOrderFixture(browser);
   await verifySoldOutCart(browser, store);
+  await verifyCheckoutErrorFocus(browser, store);
 
   const customer = await pageFor(browser);
   await openFixturePage(customer, `/m/${store.slug}`);

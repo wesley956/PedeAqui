@@ -30,7 +30,7 @@ async function publicContext(storeSlug: string) {
   if (!token) redirect(`/m/${storeSlug}/carrinho`);
   const current = await CartService.getCart(storeSlug, token);
   if (!current.cart || !("store" in current) || !current.store) redirect(`/m/${storeSlug}/carrinho`);
-  const enabled = await StoreModuleStateService.isEnabled(
+  const enabled = await StoreModuleStateService.isAvailableUnderPlan(
     current.store.organization_id,
     current.store.id,
     "growth",
