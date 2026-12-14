@@ -34,7 +34,7 @@ describe("presentation diagnostics PA-DIAG-011 to PA-DIAG-015", () => {
     expect(page).toContain("suspendTeamMemberAction");
     expect(page).toContain("cancelTeamInvitationAction");
     expect(actions).toContain("InvitationService.create");
-    expect(service).toContain("authorizeOrganization(PERMISSIONS.TEAM_MANAGE)");
+    expect(service).toContain('requireWithOrganizationPermission("team", PERMISSIONS.TEAM_MANAGE)');
     expect(service).toContain('rpc("team_suspend_member_internal"');
     expect(service).toContain('rpc("team_cancel_invitation_internal"');
     expect(migration).toContain("cannot suspend own access");

@@ -15,7 +15,7 @@ import {
   type ModulePreset,
 } from "@/modules/module-catalog";
 import { resolveAllModuleAvailability, type ModuleAvailability } from "@/modules/module-access";
-import { authorize } from "@/server/access/authorize";
+import { authorize, authorizeOrganization } from "@/server/access/authorize";
 import { getAccessContext, type AccessContext } from "@/server/access/context";
 import type { PermissionKey } from "@/server/access/permissions";
 import { PermissionSnapshotService } from "@/server/access/permission-snapshot-service";
@@ -175,5 +175,12 @@ export class ModuleAccessService {
     const context = await authorize(permission);
     await this.require(moduleKey, context);
     return context;
+  }
+
+  static async requireWithOrganizationPermission(moduleKey: ModuleKey, permission: PermissionKey) {
+    const storeContext = await getAccessContext();
+    const organizationContext = await authorizeOrganization(permission, storeContext);
+    await this.require(moduleKey, storeContext);
+    return organizationContext;
   }
 }
