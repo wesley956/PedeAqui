@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { RoleService } from "@/server/access/role-service";
 import { CashService } from "@/server/cash/cash-service";
 import { DiningService } from "@/server/dining/dining-service";
 import { FinanceReadService } from "@/server/finance/finance-read-service";
@@ -9,14 +10,21 @@ import { RecipeService } from "@/server/inventory/recipe-service";
 import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
 import { PurchaseService } from "@/server/purchases/purchase-service";
 import { SupplierService } from "@/server/purchases/supplier-service";
+import { InvitationService } from "@/server/team/invitation-service";
+import { TeamManagementService } from "@/server/team/team-management-service";
 
-const { authorize, createAdminClient, context } = vi.hoisted(() => {
+const { authorize, authorizeOrganization, createAdminClient, context } = vi.hoisted(() => {
   const context = { organizationId: "organization", storeId: "store", userId: "owner" };
-  return { context, authorize: vi.fn(async () => context), createAdminClient: vi.fn() };
+  return {
+    context, authorize: vi.fn(async () => context),
+    authorizeOrganization: vi.fn(async () => ({ ...context, storeId: null })),
+    createAdminClient: vi.fn(),
+  };
 });
 
 vi.mock("server-only", () => ({}));
-vi.mock("@/server/access/authorize", () => ({ authorize, AuthorizationError: Error }));
+vi.mock("@/server/access/authorize", () => ({ authorize, authorizeOrganization, AuthorizationError: Error }));
+vi.mock("@/server/access/context", () => ({ getAccessContext: async () => context }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient }));
 
 afterEach(() => {
@@ -59,5 +67,19 @@ describe("commercial module server authorization", () => {
     createAdminClient.mockReturnValueOnce({ rpc });
     await expect(FinanceService.createAccount({ name: "Conta teste", accountType: "bank" })).resolves.toEqual({ id: itemId });
     expect(rpc).toHaveBeenCalledWith("financial_create_account_internal", expect.objectContaining({ p_store_id: context.storeId }));
+  });
+
+  it("checks team availability in the active store and preserves organization permission scope", async () => {
+    const denial = new ModuleUnavailableError("team", "not_in_plan");
+    const checkModule = vi.spyOn(ModuleAccessService, "require").mockRejectedValue(denial);
+    await expect(TeamManagementService.load()).rejects.toBe(denial);
+    await expect(TeamManagementService.suspendMember(itemId)).rejects.toBe(denial);
+    await expect(TeamManagementService.cancelInvitation(itemId)).rejects.toBe(denial);
+    await expect(InvitationService.create({ email: "team@example.com", roleId: itemId, storeIds: [itemId] })).rejects.toBe(denial);
+    await expect(RoleService.createCustom({ key: "operador-teste", name: "Operador", permissions: ["orders.view"] })).rejects.toBe(denial);
+    expect(authorizeOrganization).toHaveBeenCalledWith(PERMISSIONS.TEAM_VIEW, context);
+    expect(authorizeOrganization).toHaveBeenCalledWith(PERMISSIONS.TEAM_MANAGE, context);
+    expect(checkModule).toHaveBeenCalledWith("team", context);
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 });
