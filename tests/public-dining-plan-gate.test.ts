@@ -29,7 +29,7 @@ beforeEach(() => {
 
 describe("public dining plan gates", () => {
   it("does not load the catalog or accept a round for a unit without the dining module", async () => {
-    vi.spyOn(StoreModuleStateService, "isEnabledForPublicUse").mockImplementation(moduleAccess);
+    vi.spyOn(StoreModuleStateService, "isAvailableUnderPlan").mockImplementation(moduleAccess);
     moduleAccess.mockResolvedValue(false);
     rpc.mockResolvedValueOnce({ data: menu, error: null });
     const row = { select: () => row, eq: () => row, maybeSingle: async () => ({ data: table, error: null }) };
@@ -55,9 +55,9 @@ describe("public dining plan gates", () => {
     rpc.mockResolvedValueOnce({ data: { enabled: false }, error: null })
       .mockResolvedValueOnce({ data: { enabled: true }, error: null });
 
-    await expect(StoreModuleStateService.isEnabledForPublicUse("org", "store", "dining")).resolves.toBe(false);
-    await expect(StoreModuleStateService.isEnabledForPublicUse("org", "store", "dining")).resolves.toBe(true);
-    await expect(StoreModuleStateService.isEnabledForPublicUse("org", "store", "dining")).resolves.toBe(true);
+    await expect(StoreModuleStateService.isAvailableUnderPlan("org", "store", "dining")).resolves.toBe(false);
+    await expect(StoreModuleStateService.isAvailableUnderPlan("org", "store", "dining")).resolves.toBe(true);
+    await expect(StoreModuleStateService.isAvailableUnderPlan("org", "store", "dining")).resolves.toBe(true);
     expect(rpc).toHaveBeenCalledWith("organization_entitlement_internal", expect.objectContaining({
       p_organization_id: "org", p_feature_key: "module.dining",
     }));
