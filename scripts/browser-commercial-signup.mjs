@@ -588,8 +588,18 @@ async function verifyOrderJourney(browser) {
 
   await openFixturePage(owner, "/cardapio/produtos/novo");
   await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Novo produto", exact: true }), "Novo produto");
-  await owner.locator('input[name="name"]').fill(productName);
-  await owner.locator('input[name="price"]').fill("25,00");
+  const productNameField = owner.getByRole("textbox", { name: "Nome", exact: true });
+  const productPriceField = owner.getByRole("textbox", { name: "Preço", exact: true });
+  try {
+    await productNameField.pressSequentially(productName);
+    await productPriceField.pressSequentially("25,00");
+    assert.equal(await productNameField.inputValue(), productName);
+    assert.equal(await productPriceField.inputValue(), "25,00");
+  } catch (error) {
+    const editorFields = await owner.locator("main input[name]").evaluateAll(fields => fields.map(field => field.name));
+    console.log("PRODUCT_EDITOR_FIXTURE_STATE", JSON.stringify({ path: new URL(owner.url()).pathname, editorFields }));
+    throw error;
+  }
   await owner.getByRole("button", { name: "Salvar produto" }).click();
   await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
   await preparePickup(store);
