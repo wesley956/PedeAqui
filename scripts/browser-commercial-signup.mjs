@@ -299,7 +299,31 @@ async function verifyRepeatedOptions(browser, store) {
   await item.getByText(/2x Queijo de teste/).waitFor();
   await item.getByText(/Molho de teste/).waitFor();
   assert.match(await customer.locator('[aria-label="Continuar pedido"] strong').innerText(), /R\$\s*30,00/);
+  await customer.getByRole("link", { name: /Continuar →/ }).click();
+  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  await customer.locator('input[name="name"]').fill("Cliente Adicionais");
+  await customer.locator('input[name="phone"]').fill("11933333333");
+  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.getByRole("button", { name: /Confirmar pedido.*30,00/ }).click();
+  await customer.waitForURL(url => url.pathname.startsWith(`/m/${store.slug}/pedido/`));
+
+  const order = await read(admin.from("orders").select("id,total_cents")
+    .match(scope).eq("customer_name_snapshot", "Cliente Adicionais").single());
+  assert.equal(Number(order.total_cents), 3000);
+  const orderItem = await read(admin.from("order_items").select("id").match(scope)
+    .eq("order_id", order.id).single());
+  const options = await read(admin.from("order_item_modifiers")
+    .select("modifier_name_snapshot,quantity,unit_price_cents").match(scope)
+    .eq("order_item_id", orderItem.id).order("modifier_name_snapshot"));
+  assert.deepEqual(options.map(option => [option.modifier_name_snapshot, Number(option.quantity), Number(option.unit_price_cents)]), [
+    ["Molho de teste", 1, 100],
+    ["Queijo de teste", 2, 200],
+  ]);
+  await customer.getByText(/2x Queijo de teste/).waitFor();
+  await customer.getByText(/Molho de teste/).waitFor();
   checks.repeatedOptionsAndLimits = true;
+  checks.repeatedOptionsPersistedInOrder = true;
   await customer.context().close();
 }
 
