@@ -67,7 +67,7 @@ export function useOperationalRealtime<T extends RealtimeRow>({
     const supabase = createClient();
     const updateStatus = (
       next: OperationalRealtimeStatus,
-      reason: "subscribed" | "channel_error" | "timed_out" | "closed" | "browser_online",
+      reason: "subscribed" | "channel_error" | "timed_out" | "closed",
     ) => {
       if (disposed) return;
       const previous = statusRef.current;
@@ -133,7 +133,7 @@ export function useOperationalRealtime<T extends RealtimeRow>({
     const degradedTimer = window.setInterval(() => {
       if (statusRef.current !== "connected") reconcile();
     }, degradedReconcileMs);
-    const online = () => { updateStatus("connecting", "browser_online"); reconcile(); };
+    const online = () => reconcile();
     const visible = () => { if (document.visibilityState === "visible") reconcile(); };
     window.addEventListener("online", online);
     document.addEventListener("visibilitychange", visible);

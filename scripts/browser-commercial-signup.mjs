@@ -673,7 +673,10 @@ async function verifyOrderJourney(browser, { verifyRealtime = false } = {}) {
   }
   await customer.goto(checkoutUrl);
   const operator = await pageFor(browser, {
-    viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
+    viewport: { width: 1366, height: 900 },
+    storageState: await owner.context().storageState(),
+    // The disposable stack uses ws:// on a second loopback port; production uses wss://.
+    bypassCSP: verifyRealtime,
   });
   await owner.context().close();
   const alertFeedReady = operator.waitForResponse(response =>
