@@ -116,6 +116,9 @@ jobs:
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs
 
+      - name: Verify Realtime interruption with two orders tabs on disposable services
+        run: node scripts/browser-commercial-signup.mjs --realtime
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
