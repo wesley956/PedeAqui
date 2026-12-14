@@ -676,6 +676,12 @@ async function prepareOrderFixture(browser) {
     }));
     throw error;
   }
+  const closeGuide = owner.getByRole("button", { name: "Fechar guia", exact: true });
+  if (await closeGuide.isVisible()) {
+    await closeGuide.click();
+    await closeGuide.waitFor({ state: "hidden" });
+    checks.onboardingGuideDismissed = true;
+  }
   await owner.getByRole("button", { name: "Salvar produto" }).click();
   await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
   await preparePickup(store);
