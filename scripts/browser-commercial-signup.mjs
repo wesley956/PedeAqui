@@ -86,7 +86,7 @@ async function verifySoldOutCart(browser, store) {
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
   const setAvailability = availability => read(admin.from("products").update({ availability })
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
-  await shopper.goto(`${app}/m/${store.slug}`);
+  await openFixturePage(shopper, `/m/${store.slug}`);
   await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
   await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
   const cartPath = `${app}/m/${store.slug}/carrinho`;
@@ -114,15 +114,15 @@ async function verifySoldOutCart(browser, store) {
   }
 }
 
-async function openOperationPage(page, pathname) {
+async function openFixturePage(page, pathname) {
   let response;
   for (let attempt = 0; attempt < 3; attempt++) {
     response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
     if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
     await delay(750);
   }
-  assert.equal(response?.status(), 200, `Operator page ${pathname} did not load`);
-  assert.equal(new URL(page.url()).pathname, pathname, "Operator session did not reach the requested page");
+  assert.equal(response?.status(), 200, `Fixture page ${pathname} did not load`);
+  assert.equal(new URL(page.url()).pathname, pathname, "Fixture session did not reach the requested page");
 }
 
 async function waitForOperatorControl(operator, control, label) {
@@ -140,7 +140,7 @@ async function waitForOperatorControl(operator, control, label) {
     if (retryDelay === undefined) throw new Error(`Operator page still shows an upstream error before ${label}`);
     checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
     await delay(retryDelay);
-    await openOperationPage(operator, new URL(operator.url()).pathname);
+    await openFixturePage(operator, new URL(operator.url()).pathname);
   }
 }
 
@@ -201,10 +201,10 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   assert.equal(order.payment_status, "pending");
   const detail = `/pedidos/${order.id}`;
   const { advance } = observeTransitions(operator, store, order, `${outcome}Transitions`);
-  await openOperationPage(operator, detail);
+  await openFixturePage(operator, detail);
   if (!rejected) {
     await advance("Aceitar pedido", "order_status", "confirmed");
-    await openOperationPage(operator, detail);
+    await openFixturePage(operator, detail);
   }
   const reasonLabel = rejected ? "Motivo da recusa" : "Motivo do cancelamento";
   const reasonField = operator.getByLabel(reasonLabel);
@@ -220,7 +220,7 @@ async function verifyCardOrderExit(browser, operator, store, outcome) {
   assert.notEqual(terminal.payment_status, "paid");
   await customer.reload();
   await customer.locator('[aria-label="Progresso do pedido"]').getByText(rejected ? "Pedido recusado" : "Pedido cancelado", { exact: true }).waitFor();
-  await openOperationPage(operator, "/pedidos/historico");
+  await openFixturePage(operator, "/pedidos/historico");
   const entry = operator.locator("article").filter({ hasText: name });
   await entry.getByText(rejected ? "Recusado" : "Cancelado", { exact: true }).waitFor();
   await entry.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
@@ -368,19 +368,19 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
     ["Marcar pronto", "production_status", "ready"],
     ["Liberar retirada", "fulfillment_status", "awaiting_pickup"],
   ]) {
-    await openOperationPage(operator, detailPath);
+    await openFixturePage(operator, detailPath);
     await advance(label, field, expected);
   }
   await customer.reload();
   await trackingStep.getByText("Pronto para retirada", { exact: true }).waitFor();
-  await openOperationPage(operator, detailPath);
+  await openFixturePage(operator, detailPath);
   await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
 
-  await openOperationPage(operator, "/pedidos");
+  await openFixturePage(operator, "/pedidos");
   await advance("Marcar pago", "payment_status", "paid");
-  await openOperationPage(operator, detailPath);
+  await openFixturePage(operator, detailPath);
   await advance("Concluir pedido", "order_status", "completed");
-  await openOperationPage(operator, "/pedidos/historico");
+  await openFixturePage(operator, "/pedidos/historico");
   const history = operator.locator("article").filter({ hasText: name });
   await history.getByText("Finalizado", { exact: true }).waitFor();
   await history.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
@@ -563,7 +563,7 @@ async function verifyOrderJourney(browser) {
   await owner.context().close();
   const alertFeedReady = operator.waitForResponse(response =>
     new URL(response.url()).pathname === "/api/order-alert/events" && response.ok());
-  await openOperationPage(operator, "/pedidos");
+  await openFixturePage(operator, "/pedidos");
   await alertFeedReady;
   const incoming = operator.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
   assert.equal(await incoming.count(), 0);
@@ -617,7 +617,7 @@ async function verifyOrderJourney(browser) {
     template_key: "kitchen", status: "failed", attempts: 5, failed_at: new Date().toISOString(),
     idempotency_key: `browser-failed-print-${orders[0].id}`, last_error: "Simulated printer failure",
   }).select("id").single());
-  await openOperationPage(operator, `/pedidos/${orders[0].id}`);
+  await openFixturePage(operator, `/pedidos/${orders[0].id}`);
   const printDetails = operator.getByText("Impressões (1)", { exact: true });
   await waitForOperatorControl(operator, printDetails, "Impressões");
   await printDetails.click();
@@ -698,13 +698,13 @@ async function verifyOrderJourney(browser) {
     ["Marcar pronto", "production_status", "ready"],
     ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
   ]) {
-    await openOperationPage(operator, detail);
+    await openFixturePage(operator, detail);
     await advance(label, field, expected);
   }
   const step = recipient.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
   await recipient.reload();
   await step.getByText("Saiu para entrega", { exact: true }).first().waitFor();
-  await openOperationPage(operator, detail);
+  await openFixturePage(operator, detail);
   operator.once("dialog", async dialog => {
     assert.equal(dialog.type(), "confirm");
     assert.match(dialog.message(), /recebeu o pagamento/);
@@ -716,7 +716,7 @@ async function verifyOrderJourney(browser) {
   });
   await recipient.reload();
   await step.getByText("Entregue", { exact: true }).first().waitFor();
-  await openOperationPage(operator, "/pedidos/historico");
+  await openFixturePage(operator, "/pedidos/historico");
   const deliveredHistory = operator.locator("article").filter({ hasText: "Cliente Entrega" });
   await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
   await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
