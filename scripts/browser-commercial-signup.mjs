@@ -320,6 +320,7 @@ async function verifyRepeatedOptions(browser, store) {
     ["Molho de teste", 1, 100],
     ["Queijo de teste", 2, 200],
   ]);
+  await customer.getByText("Ver detalhes do pedido", { exact: true }).click();
   await customer.getByText(/2x Queijo de teste/).waitFor();
   await customer.getByText(/Molho de teste/).waitFor();
   checks.repeatedOptionsAndLimits = true;
@@ -501,8 +502,9 @@ async function verifyPlanEntitlements(browser, planKey, expectedModules) {
       .eq("organization_id", store.organization_id).eq("store_id", store.id));
     const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${planKey}`);
-    for (const [module, pathname] of [
-      ["orders", "/pedidos"], ["production", "/producao"], ["pdv", "/pdv"], ["finance", "/financeiro"], ["inventory", "/estoque"],
+    for (const [module, pathname, heading] of [
+      ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
+      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"],
     ]) {
       const allowed = expectedModules.includes(module);
       await Promise.all([
@@ -512,7 +514,7 @@ async function verifyPlanEntitlements(browser, planKey, expectedModules) {
         owner.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" }),
       ]);
       if (allowed) {
-        await owner.locator("main").waitFor();
+        await waitForOperatorControl(owner, owner.getByRole("heading", { name: heading, exact: true, level: 1 }), heading);
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
       }
     }
