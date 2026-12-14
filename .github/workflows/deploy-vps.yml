@@ -62,6 +62,7 @@ jobs:
             git diff --quiet --no-ext-diff "$deployed" "$DEPLOY_SHA" -- . \
               ':(exclude)scripts/infra/deploy-vps.sh' \
               ':(exclude)scripts/browser-commercial-signup.mjs' \
+              ':(exclude)scripts/browser-event-store-closure.mjs' \
               ':(exclude)scripts/prepare-browser-supabase.sh' \
               ':(exclude)tests/**' ':(exclude)docs/**' ':(exclude).github/**' \
               ':(exclude)README.md' ':(exclude)CONTRIBUTING.md'; then
