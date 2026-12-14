@@ -22,7 +22,7 @@ describe("SAAS-05 tenant isolation certification contracts", () => {
   it("binds signed conversation media URLs to permission, organization, store and conversation", () => {
     const source = read("src/server/conversations/conversation-media-service.ts");
 
-    expect(source).toContain("authorize(PERMISSIONS.CONVERSATIONS_VIEW)");
+    expect(source).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW)');
     expect(source).toContain('.eq("id", mediaId)');
     expect(source).toContain('.eq("conversation_id", conversationId)');
     expect(source).toContain('.eq("organization_id", context.organizationId)');

@@ -31,7 +31,7 @@ describe("global human attention alert", () => {
     expect(alert).toContain('status === "SUBSCRIBED" && reconnecting');
     expect(alert).toContain('document.addEventListener("visibilitychange", onVisible)');
     expect(alert).toContain('window.addEventListener("online", onOnline)');
-    expect(layout).toContain("PERMISSIONS.CONVERSATIONS_VIEW");
+    expect(layout).toContain("navigationAccess.moduleAvailability.conversations.available");
     expect(layout).toContain("HumanAttentionAlertService.load()");
   });
 });

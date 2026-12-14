@@ -5,8 +5,14 @@ vi.mock("@/server/access/authorize", () => ({ authorize: state.authorize }));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc: state.rpc }) }));
 import { HumanAttentionAlertService } from "@/server/conversations/human-attention-alert-service";
 import { GET } from "@/app/api/conversations/human-attention/route";
+import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
 
-beforeEach(() => { state.rpc.mockReset().mockResolvedValue({ data: [{ id: "conversation", request_body: "Quero falar com uma pessoa" }], error: null }); state.authorize.mockReset().mockResolvedValue({ storeId: "store-a", organizationId: "org-a" }); });
+beforeEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(ModuleAccessService, "require").mockResolvedValue({} as Awaited<ReturnType<typeof ModuleAccessService.require>>);
+  state.rpc.mockReset().mockResolvedValue({ data: [{ id: "conversation", request_body: "Quero falar com uma pessoa" }], error: null });
+  state.authorize.mockReset().mockResolvedValue({ storeId: "store-a", organizationId: "org-a" });
+});
 describe("human-attention snapshot without a PDV page refresh", () => {
   it("excludes legacy false explicit markers from repeated fallback", async () => {
     state.rpc.mockResolvedValue({ data: [
@@ -39,6 +45,12 @@ describe("human-attention snapshot without a PDV page refresh", () => {
     const response = await GET(new Request("https://test.invalid/api/conversations/human-attention"));
     expect(response.status).toBe(403);
     expect(await response.text()).not.toContain("secret");
+  });
+  it("does not load the queue when the plan excludes Conversations", async () => {
+    vi.mocked(ModuleAccessService.require).mockRejectedValueOnce(new ModuleUnavailableError("conversations", "not_in_plan"));
+    const response = await GET(new Request("https://test.invalid/api/conversations/human-attention"));
+    expect(response.status).toBe(403);
+    expect(state.rpc).not.toHaveBeenCalled();
   });
   it("never caches a queue snapshot shared with other operators", async () => {
     const response = await GET(new Request("https://test.invalid/api/conversations/human-attention?storeId=store-a"));

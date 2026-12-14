@@ -1,8 +1,8 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import type { BotResumeSessionReason } from "@/server/conversations/conversation-bot-resume-policy";
 
 function requireStoreId(storeId: string | null) {
@@ -32,7 +32,7 @@ function asResumeResult(value: unknown): ConversationBotResumeResult {
 
 export class ConversationBotResumeService {
   static async resume(conversationId: string): Promise<ConversationBotResumeResult> {
-    const access = await authorize(PERMISSIONS.CONVERSATIONS_MANAGE);
+    const access = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE);
     const storeId = requireStoreId(access.storeId);
     const admin = createAdminClient();
 

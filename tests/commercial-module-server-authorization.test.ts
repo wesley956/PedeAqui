@@ -2,6 +2,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PERMISSIONS } from "@/server/access/permissions";
 import { RoleService } from "@/server/access/role-service";
 import { CashService } from "@/server/cash/cash-service";
+import { ConversationClaimService } from "@/server/conversations/conversation-claim-service";
+import { ConversationMediaService } from "@/server/conversations/conversation-media-service";
+import { ConversationService } from "@/server/conversations/conversation-service";
+import { ConversationSettingsService } from "@/server/conversations/settings-service";
 import { DiningService } from "@/server/dining/dining-service";
 import { FinanceReadService } from "@/server/finance/finance-read-service";
 import { FinanceService } from "@/server/finance/finance-service";
@@ -35,6 +39,11 @@ afterEach(() => {
 describe("commercial module server authorization", () => {
   const itemId = "00000000-0000-4000-8000-000000000001";
   const operations = [
+    { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_VIEW, call: () => ConversationService.loadConversationMessages(itemId) },
+    { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_VIEW, call: () => ConversationMediaService.signedUrl(itemId, itemId, false) },
+    { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_MANAGE, call: () => ConversationClaimService.assume(itemId) },
+    { module: "conversations", permission: PERMISSIONS.CONVERSATIONS_REPLY, call: () => ConversationService.sendAgentText({ conversationId: itemId, body: "Teste de homologação" }) },
+    { module: "conversations", permission: PERMISSIONS.INTEGRATIONS_MANAGE, call: () => ConversationSettingsService.load() },
     { module: "purchases", permission: PERMISSIONS.PURCHASES_VIEW, call: () => PurchaseService.load() },
     { module: "purchases", permission: PERMISSIONS.PURCHASES_MANAGE, call: () => PurchaseService.send(itemId) },
     { module: "suppliers", permission: PERMISSIONS.SUPPLIERS_VIEW, call: () => SupplierService.load() },

@@ -45,7 +45,7 @@ const conversationService = readFileSync("src/server/conversations/conversation-
   });
 
   it("keeps RBAC/tenant context in the claim service", () => {
-    expect(claimService).toContain("authorize(PERMISSIONS.CONVERSATIONS_MANAGE)");
+    expect(claimService).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE)');
     expect(claimService).toContain("p_organization_id: context.organizationId");
     expect(claimService).toContain("p_store_id: storeId");
     expect(claimService).toContain("p_assigned_user_id: context.userId");
