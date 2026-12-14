@@ -23,14 +23,14 @@ const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
 const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(error.message));
-async function patch(table, filter, values) {
+async function patch(table, filter, values, expectedRows = 1) {
   const response = await fetch(new URL(`/rest/v1/${table}?${filter}`, database), {
     method: "PATCH",
     headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=representation" },
     body: JSON.stringify(values),
   });
   assert.ok(response.ok, `Fixture patch ${table}: HTTP ${response.status}`);
-  assert.equal((await response.json()).length, 1, "Exactly one synthetic fixture row must change");
+  assert.equal((await response.json()).length, expectedRows, "Only the expected synthetic fixture rows may change");
 }
 async function visit(route) {
   const response = await page.goto(new URL(route, base).href, { waitUntil: "networkidle" });
@@ -78,6 +78,24 @@ try {
   });
   await menuOpen();
   results.push("expired event closure restores normal operation without editing store settings");
+  await visit(`/m/${slug}/produto/${productId}`);
+  await page.getByRole("button", { name: /^Adicionar\s+R\$/ }).click();
+  await page.waitForURL(`**/m/${slug}/carrinho`);
+  const nextOpeningDay = (new Date().getUTCDay() + 2) % 7;
+  const outsideHours = `store_id=eq.${storeId}&weekday=neq.${nextOpeningDay}`;
+  await patch("store_hours", outsideHours, { active: false }, 12);
+  try {
+    await visit(`/m/${slug}/carrinho`);
+    await page.getByText("Loja fechada", { exact: true }).first().waitFor();
+    assert.equal(await page.getByRole("link", { name: /Continuar →/ }).count(), 0);
+    await visit(`/m/${slug}/checkout`);
+    await page.getByText(/A loja não está recebendo pedidos agora/).waitFor();
+    assert.ok(await page.getByRole("button", { name: /Calcular total e revisar|Confirmar pedido/ }).isDisabled());
+    results.push("regular opening hours block checkout with a populated cart");
+  } finally {
+    await patch("store_hours", outsideHours, { active: true }, 12);
+  }
+
   assert.deepEqual(pageErrors, []);
   console.log("PUBLIC_EVENT_CLOSURE=passed");
 } finally {
