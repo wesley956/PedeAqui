@@ -2,15 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   create: vi.fn(), recover: vi.fn(), capture: vi.fn(), recognition: vi.fn(),
-  setCookie: vi.fn(), notify: vi.fn(), pix: vi.fn(), warn: vi.fn(),
+  setCookie: vi.fn(), after: vi.fn<(task: () => Promise<void>) => void>(),
+  notificationWorker: vi.fn(), pix: vi.fn(), warn: vi.fn(),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "opaque-cart-token" }), set: mocks.setCookie }) }));
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
-vi.mock("next/server", () => ({ after: vi.fn() }));
+vi.mock("next/server", () => ({ after: mocks.after }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/orders/order-service", () => ({ OrderService: { createFromCheckout: mocks.create, recoverFromCheckout: mocks.recover } }));
 vi.mock("@/server/conversations/order-notification-context-service", () => ({ OrderNotificationContextService: { capture: mocks.capture } }));
-vi.mock("@/server/conversations/order-notification-dispatch", () => ({ scheduleOrderWhatsAppNotifications: mocks.notify }));
+vi.mock("@/server/conversations/order-notification-worker", () => ({ runOrderWhatsAppNotificationWorker: mocks.notificationWorker }));
 vi.mock("@/server/payments/order-pix-dispatch", () => ({ scheduleOrderPixCharge: mocks.pix }));
 vi.mock("@/server/customers/recognition-service", () => ({ CustomerRecognitionService: { issueFromOrder: mocks.recognition } }));
 vi.mock("@/server/observability/logger", () => ({ logger: { warn: mocks.warn } }));
@@ -32,9 +33,23 @@ describe("successful order response is independent of notification transport (#1
     expect(mocks.setCookie).toHaveBeenCalledWith(expect.stringContaining(result.order_id), result.accessToken, expect.objectContaining({ httpOnly: true, sameSite: "lax" }));
     expect(mocks.warn).toHaveBeenCalledWith("checkout_notification_context_failed", { orderId: result.order_id, errorType: "Error" });
     expect(JSON.stringify(mocks.warn.mock.calls)).not.toContain("sensitive transport details");
-    expect(mocks.notify).toHaveBeenCalledTimes(1);
+    expect(mocks.after).toHaveBeenCalledTimes(1);
     const recent = mocks.setCookie.mock.calls.find(call => call[0] === recentOrdersCookieName("loja-teste"));
     expect(readRecentOrders(recent?.[1])).toEqual([{ orderId: result.order_id, accessToken: result.accessToken }]);
+  });
+  it("keeps the committed order accessible after the deferred WhatsApp worker fails", async () => {
+    mocks.notificationWorker.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(createOrderFromCheckoutAction(form())).rejects.toThrow(`redirect:/m/loja-teste/pedido/${result.order_id}`);
+    expect(mocks.notificationWorker).not.toHaveBeenCalled();
+    const task = mocks.after.mock.calls[0]?.[0];
+    expect(task).toBeDefined();
+    await expect(task?.()).resolves.toBeUndefined();
+    expect(mocks.notificationWorker).toHaveBeenCalledWith({ limit: 25, orderId: result.order_id });
+    expect(mocks.warn).toHaveBeenCalledWith("order_notification_dispatch_failed", {
+      reason: "checkout.order_created", orderId: result.order_id, targeted: true, errorType: "Error",
+    });
+    await expect(recoverCheckoutOrderAction(form())).rejects.toThrow(`redirect:/m/loja-teste/pedido/${result.order_id}`);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
   });
   it("recovers an existing order using the opaque cart credential without creating another", async () => {
     await expect(recoverCheckoutOrderAction(form())).rejects.toThrow(`redirect:/m/loja-teste/pedido/${result.order_id}`);
