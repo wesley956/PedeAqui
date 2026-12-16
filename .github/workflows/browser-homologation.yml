@@ -127,6 +127,10 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --order-layout
 
+      - name: Verify gas checkout, manual delivery and container balance
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --gas-delivery
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4

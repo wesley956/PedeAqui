@@ -61,6 +61,21 @@ async function preparePickup(store) {
   }, { onConflict: "store_id,method" }));
 }
 
+async function prepareManualDelivery(store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  await read(admin.from("store_delivery_settings").upsert({
+    ...scope, enabled: true, fee_mode: "neighborhood", require_neighborhood_match: true,
+  }, { onConflict: "store_id" }));
+  await read(admin.from("delivery_neighborhoods").insert({
+    ...scope, neighborhood_name: "Centro", neighborhood_key: "centro|sao-paulo|sp",
+    city: "São Paulo", state: "SP", fee_cents: 700, active: true,
+  }));
+  await read(admin.from("store_menu_settings").update({ allow_delivery: true }).match(scope));
+  await read(admin.from("store_operational_settings").upsert({
+    ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
+  }, { onConflict: "store_id" }));
+}
+
 function allowFixtureRequest(route) {
   const { origin } = new URL(route.request().url());
   return [app, supabase].includes(origin) ? route.continue() : route.abort();
@@ -787,18 +802,7 @@ async function verifyOrderJourney(browser) {
   checks.orderCompletedWithFailedPrint = true;
   checks.firstPickupOrderCompletedAndTracked = true;
   const scope = { organization_id: store.organization_id, store_id: store.id };
-  await read(admin.from("store_delivery_settings").upsert({
-    ...scope, enabled: true, fee_mode: "neighborhood", require_neighborhood_match: true,
-  }, { onConflict: "store_id" }));
-  await read(admin.from("delivery_neighborhoods").insert({
-    ...scope, neighborhood_name: "Centro", neighborhood_key: "centro|sao-paulo|sp",
-    city: "São Paulo", state: "SP", fee_cents: 700, active: true,
-  }));
-  await read(admin.from("store_menu_settings").update({ allow_delivery: true })
-    .eq("organization_id", store.organization_id).eq("store_id", store.id));
-  await read(admin.from("store_operational_settings").upsert({
-    ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
-  }, { onConflict: "store_id" }));
+  await prepareManualDelivery(store);
   const recipient = await pageFor(browser);
   await openFixturePage(recipient, `/m/${store.slug}`);
   await recipient.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
@@ -907,6 +911,107 @@ async function verifyOrderJourney(browser) {
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 }
 
+async function verifyGasDelivery(browser) {
+  const { owner, store } = await signupFixture(browser, "professional", "gas");
+  const customer = await pageFor(browser);
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const gasName = "Botijão de homologação";
+  const recipient = "Cliente da revenda de homologação";
+  try {
+    const product = await read(admin.from("products").insert({
+      ...scope, name: gasName, price_cents: 10000, active: true, availability: "available",
+    }).select("id").single());
+    const container = await read(admin.from("gas_container_types").insert({
+      ...scope, code: "P13", name: "Casco P13 de homologação",
+    }).select("id").single());
+    await read(admin.from("product_gas_profiles").insert({
+      ...scope, product_id: product.id, container_type_id: container.id, container_surcharge_cents: 8000,
+    }));
+    await read(admin.from("gas_container_movements").insert({
+      ...scope, container_type_id: container.id, movement_kind: "adjustment",
+      full_delta: 10, idempotency_key: `browser-gas-stock-${unique}`,
+    }));
+    const balance = () => read(admin.from("gas_container_balances").select("full_quantity,empty_quantity,in_route_quantity")
+      .match(scope).eq("container_type_id", container.id).single());
+    assert.deepEqual(await balance(), { full_quantity: 10, empty_quantity: 0, in_route_quantity: 0 });
+    await preparePickup(store);
+    await prepareManualDelivery(store);
+
+    const productPath = `/m/${store.slug}/produto/${product.id}`;
+    for (const [option, price] of [["Troca de vasilhame", "100,00"], ["Produto + vasilhame", "180,00"]]) {
+      await openFixturePage(customer, productPath);
+      await customer.getByRole("heading", { name: gasName, exact: true }).waitFor();
+      await customer.getByRole("radio", { name: option, exact: false }).check();
+      await customer.getByRole("button", { name: new RegExp(`Adicionar.*${price}`) }).click();
+      await customer.waitForURL(url => !url.pathname.endsWith(`/produto/${product.id}`));
+    }
+    await openFixturePage(customer, `/m/${store.slug}/checkout`);
+    await customer.getByRole("button", { name: /^Entrega/ }).click();
+    await customer.locator('input[name="phone"]').fill("11988887777");
+    await customer.locator('input[name="name"]').fill(recipient);
+    await customer.getByRole("searchbox", { name: "Buscar bairro atendido" }).fill("Centro");
+    await customer.getByRole("option", { name: /Centro.*7,00/ }).click();
+    await customer.locator('input[name="street"]').fill("Rua de homologação");
+    await customer.locator('input[name="number"]').fill("42");
+    await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+    await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await customer.getByRole("button", { name: /Confirmar pedido.*287,00/ }).click();
+    await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+    const order = await read(admin.from("orders").select("id,total_cents,delivery_fee_cents")
+      .match(scope).eq("customer_name_snapshot", recipient).single());
+    assert.equal(Number(order.total_cents), 28700);
+    assert.equal(Number(order.delivery_fee_cents), 700);
+    const lines = await read(admin.from("order_items").select("id,product_id,unit_base_price_cents,unit_segment_price_cents")
+      .match(scope).eq("order_id", order.id));
+    assert.deepEqual(lines.map(line => line.unit_segment_price_cents).sort((a,b) => a-b), [0, 8000]);
+    assert.ok(lines.every(line => line.product_id === product.id && line.unit_base_price_cents === 10000));
+    const options = await read(admin.from("order_item_gas_options").select("sale_mode,container_code_snapshot,unit_container_price_cents")
+      .match(scope).in("order_item_id", lines.map(line => line.id)).order("sale_mode"));
+    assert.deepEqual(options, [
+      { sale_mode: "exchange", container_code_snapshot: "P13", unit_container_price_cents: 0 },
+      { sale_mode: "with_container", container_code_snapshot: "P13", unit_container_price_cents: 8000 },
+    ]);
+    checks.gasOrderPricingAndOptions = true;
+
+    const operator = await owner.context().newPage();
+    await owner.close();
+    const detail = `/pedidos/${order.id}`;
+    await openFixturePage(operator, detail);
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+    const { advance, orderState } = observeTransitions(operator, store, order, "gasDeliveryTransitions");
+    for (const [label, field, expected] of [
+      ["Aceitar pedido", "order_status", "confirmed"],
+      ["Iniciar produção", "production_status", "preparing"],
+      ["Marcar pronto", "production_status", "ready"],
+      ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
+    ]) {
+      await openFixturePage(operator, detail);
+      await advance(label, field, expected);
+    }
+    checks.gasStockInRoute = await balance();
+    assert.deepEqual(checks.gasStockInRoute, { full_quantity: 8, empty_quantity: 0, in_route_quantity: 2 });
+    await openFixturePage(operator, detail);
+    operator.once("dialog", dialog => dialog.accept());
+    await advance("Receber e finalizar", "order_status", "completed");
+    assert.deepEqual(await orderState(), {
+      order_status: "completed", production_status: "ready", fulfillment_status: "delivered", payment_status: "paid",
+    });
+    checks.gasStockAfterDelivery = await balance();
+    assert.deepEqual(checks.gasStockAfterDelivery, { full_quantity: 8, empty_quantity: 1, in_route_quantity: 0 });
+    await customer.reload();
+    await customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]')
+      .getByText("Entregue", { exact: true }).first().waitFor();
+    console.log("GAS_DELIVERY_OK", JSON.stringify(checks));
+  } finally {
+    await customer.context().close();
+    await owner.context().close();
+  }
+}
+
 async function verifyOrderLayout(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
   const scope = { organization_id: store.organization_id, store_id: store.id };
@@ -1008,6 +1113,7 @@ const browser = await chromium.launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
+const verifyGas = process.argv.includes("--gas-delivery");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -1028,13 +1134,16 @@ try {
     console.log("COMMERCIAL_PROMOTION_OK", JSON.stringify(checks));
   } else if (verifyOrders) {
     await verifyOrderLayout(browser);
+  } else if (verifyGas) {
+    await verifyGasDelivery(browser);
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const evidenceName = verifyOrders ? "order-layout.json"
+  const evidenceName = verifyGas ? "gas-delivery.json"
+    : verifyOrders ? "order-layout.json"
     : verifyPlans ? "commercial-plan-signup.json"
     : verifyPromotions ? "commercial-promotion.json" : "commercial-signup.json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
