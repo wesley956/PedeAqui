@@ -132,9 +132,17 @@ async function verifySoldOutCart(browser, store) {
 }
 
 async function openFixturePage(page, pathname) {
+  const target = `${app}${pathname}`;
   let response;
   for (let attempt = 0; attempt < 3; attempt++) {
-    response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
+    try {
+      response = await page.goto(target, { waitUntil: "domcontentloaded" });
+    } catch (error) {
+      // WebKit can receive a same-page refresh just after an order action.
+      if (!useWebKit || attempt === 2 || !String(error).includes(`is interrupted by another navigation to "${target}"`)) throw error;
+      await delay(750);
+      continue;
+    }
     if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
     await delay(750);
   }
