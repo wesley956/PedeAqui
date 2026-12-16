@@ -6,8 +6,10 @@ import { createClient } from "@supabase/supabase-js";
 import { chromium, devices, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
-const app = "http://127.0.0.1:3000";
-const supabase = "http://127.0.0.1:54321";
+const useWebKit = process.argv.includes("--webkit");
+const fixtureSupabase = "http://127.0.0.1:54321";
+const app = useWebKit ? "https://127.0.0.1:3443" : "http://127.0.0.1:3000";
+const supabase = useWebKit ? "https://127.0.0.1:54443" : fixtureSupabase;
 const mailpit = "http://127.0.0.1:54324";
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(new URL(process.env.BASE_URL).origin, app);
@@ -15,12 +17,11 @@ assert.equal(new URL(process.env.APP_URL).origin, app);
 assert.equal(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin, supabase);
 assert.ok(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+const admin = createClient(fixtureSupabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 const unique = randomUUID().slice(0, 8);
 const productName = "Lanche de homologação";
-const useWebKit = process.argv.includes("--webkit");
 const mobileDevice = devices[useWebKit ? "iPhone 14" : "Pixel 7"];
 const checks = { browser: useWebKit ? "webkit" : "chromium" };
 
@@ -67,7 +68,7 @@ const isExternalFixtureUrl = url => url.origin !== app && url.origin !== supabas
 const blockExternalFixtureRequest = route => route.abort();
 
 async function pageFor(browser, options = mobileDevice) {
-  const context = await browser.newContext({ ...options, serviceWorkers: "block" });
+  const context = await browser.newContext({ ...options, serviceWorkers: "block", ignoreHTTPSErrors: useWebKit });
   await context.route(isExternalFixtureUrl, blockExternalFixtureRequest);
   return context.newPage();
 }
@@ -543,13 +544,14 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   }, html);
   assert.ok(link, "Signup email contains a verification link");
   const verificationUrl = new URL(link);
-  assert.equal(verificationUrl.origin, supabase);
+  assert.ok([fixtureSupabase, supabase].includes(verificationUrl.origin));
+  const browserVerificationUrl = new URL(verificationUrl.pathname + verificationUrl.search, supabase);
   const callbackUrl = new URL(verificationUrl.searchParams.get("redirect_to"));
   assert.equal(callbackUrl.origin, app);
   assert.equal(callbackUrl.pathname, "/auth/callback");
   try {
     await owner.context().unroute(isExternalFixtureUrl, blockExternalFixtureRequest);
-    await owner.goto(link, { waitUntil: "domcontentloaded" });
+    await owner.goto(browserVerificationUrl.href, { waitUntil: "domcontentloaded" });
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
