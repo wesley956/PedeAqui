@@ -63,9 +63,12 @@ async function preparePickup(store) {
   }, { onConflict: "store_id,method" }));
 }
 
+const isExternalFixtureUrl = url => url.origin !== app && url.origin !== supabase;
+const blockExternalFixtureRequest = route => route.abort();
+
 async function pageFor(browser, options = mobileDevice) {
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
-  await context.route(url => url.origin !== app && url.origin !== supabase, route => route.abort());
+  await context.route(isExternalFixtureUrl, blockExternalFixtureRequest);
   return context.newPage();
 }
 
@@ -545,7 +548,7 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   assert.equal(callbackUrl.origin, app);
   assert.equal(callbackUrl.pathname, "/auth/callback");
   try {
-    await owner.context().unroute("**/*", allowFixtureRequest);
+    await owner.context().unroute(isExternalFixtureUrl, blockExternalFixtureRequest);
     await owner.goto(link, { waitUntil: "domcontentloaded" });
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
@@ -553,7 +556,7 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   } catch {
     throw new Error(`E-mail confirmation stopped before onboarding at ${new URL(owner.url()).pathname}`);
   } finally {
-    await owner.context().route("**/*", allowFixtureRequest);
+    await owner.context().route(isExternalFixtureUrl, blockExternalFixtureRequest);
   }
   checks.emailConfirmed = true;
   const signups = await read(admin.auth.admin.listUsers({ page: 1, perPage: 1000 }));
