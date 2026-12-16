@@ -123,6 +123,10 @@ jobs:
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs
 
+      - name: Verify authenticated order layouts at mobile, tablet and desktop widths
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --order-layout
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
