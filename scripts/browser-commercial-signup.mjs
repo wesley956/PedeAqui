@@ -917,6 +917,8 @@ async function verifyGasDelivery(browser) {
   const scope = { organization_id: store.organization_id, store_id: store.id };
   const gasName = "Botijão de homologação";
   const recipient = "Cliente da revenda de homologação";
+  const cancelCustomer = await pageFor(browser);
+
   try {
     const product = await read(admin.from("products").insert({
       ...scope, name: gasName, price_cents: 10000, active: true, availability: "available",
@@ -937,26 +939,33 @@ async function verifyGasDelivery(browser) {
     await preparePickup(store);
     await prepareManualDelivery(store);
 
-    const productPath = `/m/${store.slug}/produto/${product.id}`;
-    for (const [option, price] of [["Troca de vasilhame", "100,00"], ["Produto + vasilhame", "180,00"]]) {
-      await openFixturePage(customer, productPath);
-      await customer.getByRole("heading", { name: gasName, exact: true }).waitFor();
-      await customer.getByRole("radio", { name: option, exact: false }).check();
-      await customer.getByRole("button", { name: new RegExp(`Adicionar.*${price}`) }).click();
-      await customer.waitForURL(url => !url.pathname.endsWith(`/produto/${product.id}`));
+    async function placeDelivery(customer, name, phone, options, total) {
+      const productPath = `/m/${store.slug}/produto/${product.id}`;
+      for (const [option, price] of options) {
+        await openFixturePage(customer, productPath);
+        await customer.getByRole("heading", { name: gasName, exact: true }).waitFor();
+        await customer.getByRole("radio", { name: option, exact: false }).check();
+        await customer.getByRole("button", { name: new RegExp(`Adicionar.*${price}`) }).click();
+        await customer.waitForURL(url => !url.pathname.endsWith(`/produto/${product.id}`));
+      }
+      await openFixturePage(customer, `/m/${store.slug}/checkout`);
+      await customer.getByRole("button", { name: /^Entrega/ }).click();
+      await customer.locator('input[name="phone"]').fill(phone);
+      await customer.locator('input[name="name"]').fill(name);
+      await customer.getByRole("searchbox", { name: "Buscar bairro atendido" }).fill("Centro");
+      await customer.getByRole("option", { name: /Centro.*7,00/ }).click();
+      await customer.locator('input[name="street"]').fill("Rua de homologação");
+      await customer.locator('input[name="number"]').fill("42");
+      await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+      await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+      await customer.getByRole("button", { name: new RegExp(`Confirmar pedido.*${total}`) }).click();
+      await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
     }
-    await openFixturePage(customer, `/m/${store.slug}/checkout`);
-    await customer.getByRole("button", { name: /^Entrega/ }).click();
-    await customer.locator('input[name="phone"]').fill("11988887777");
-    await customer.locator('input[name="name"]').fill(recipient);
-    await customer.getByRole("searchbox", { name: "Buscar bairro atendido" }).fill("Centro");
-    await customer.getByRole("option", { name: /Centro.*7,00/ }).click();
-    await customer.locator('input[name="street"]').fill("Rua de homologação");
-    await customer.locator('input[name="number"]').fill("42");
-    await customer.locator('input[name="paymentMethod"][value="cash"]').check();
-    await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
-    await customer.getByRole("button", { name: /Confirmar pedido.*287,00/ }).click();
-    await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+
+    await placeDelivery(customer, recipient, "11988887777", [
+      ["Troca de vasilhame", "100,00"],
+      ["Produto + vasilhame", "180,00"],
+    ], "287,00");
     const order = await read(admin.from("orders").select("id,total_cents,delivery_fee_cents")
       .match(scope).eq("customer_name_snapshot", recipient).single());
     assert.equal(Number(order.total_cents), 28700);
@@ -983,15 +992,18 @@ async function verifyGasDelivery(browser) {
       await closeGuide.waitFor({ state: "hidden" });
     }
     const { advance, orderState } = observeTransitions(operator, store, order, "gasDeliveryTransitions");
-    for (const [label, field, expected] of [
-      ["Aceitar pedido", "order_status", "confirmed"],
-      ["Iniciar produção", "production_status", "preparing"],
-      ["Marcar pronto", "production_status", "ready"],
-      ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
-    ]) {
-      await openFixturePage(operator, detail);
-      await advance(label, field, expected);
+    async function dispatchDelivery(detail, advance) {
+      for (const [label, field, expected] of [
+        ["Aceitar pedido", "order_status", "confirmed"],
+        ["Iniciar produção", "production_status", "preparing"],
+        ["Marcar pronto", "production_status", "ready"],
+        ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
+      ]) {
+        await openFixturePage(operator, detail);
+        await advance(label, field, expected);
+      }
     }
+    await dispatchDelivery(detail, advance);
     checks.gasStockInRoute = await balance();
     assert.deepEqual(checks.gasStockInRoute, { full_quantity: 8, empty_quantity: 0, in_route_quantity: 2 });
     await openFixturePage(operator, detail);
@@ -1005,8 +1017,27 @@ async function verifyGasDelivery(browser) {
     await customer.reload();
     await customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]')
       .getByText("Entregue", { exact: true }).first().waitFor();
+    const canceledName = "Cliente da entrega cancelada";
+    await placeDelivery(cancelCustomer, canceledName, "11988886666", [
+      ["Troca de vasilhame", "100,00"],
+    ], "107,00");
+    const canceled = await read(admin.from("orders").select("id").match(scope)
+      .eq("customer_name_snapshot", canceledName).single());
+    const canceledDetail = `/pedidos/${canceled.id}`;
+    const canceledTransitions = observeTransitions(operator, store, canceled, "gasCancellationTransitions");
+    await dispatchDelivery(canceledDetail, canceledTransitions.advance);
+    assert.deepEqual(await balance(), { full_quantity: 7, empty_quantity: 1, in_route_quantity: 1 });
+    await openFixturePage(operator, canceledDetail);
+    const reason = operator.getByLabel("Motivo do cancelamento");
+    await waitForOperatorControl(operator, reason, "Motivo do cancelamento");
+    await reason.fill("Cancelamento solicitado durante a rota de homologação");
+    await canceledTransitions.advance("Cancelar pedido", "order_status", "canceled");
+    assert.equal((await canceledTransitions.orderState()).fulfillment_status, "canceled");
+    checks.gasStockAfterCancellation = await balance();
+    assert.deepEqual(checks.gasStockAfterCancellation, checks.gasStockAfterDelivery);
     console.log("GAS_DELIVERY_OK", JSON.stringify(checks));
   } finally {
+    await cancelCustomer.context().close();
     await customer.context().close();
     await owner.context().close();
   }
