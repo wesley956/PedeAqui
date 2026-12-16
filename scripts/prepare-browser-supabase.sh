@@ -55,6 +55,15 @@ psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/2
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260915155500_int11_order_creation_channel.sql" >/dev/null
 # Manual dispatch runs as service_role and calls the private module resolver.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260903013000_manual_delivery_private_execution_grant.sql" >/dev/null
+# Replay the public attachment schema used when rendering conversation messages.
+python3 - "$project_root/supabase/migrations/20260917224308_wpp10_conversation_media.sql" <<'PY' | psql "$fixture_db" -X -v ON_ERROR_STOP=1 >/dev/null
+import pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+marker = "create unique index if not exists messages_scope_id_unique"
+if source.count(marker) != 1:
+    raise SystemExit("WPP10 public schema marker unavailable")
+print(marker + source.split(marker, 1)[1])
+PY
 # Replay the promotion table, campaign schema and public projection in dependency order.
 for promotion_migration in \
   20260910162000_scheduled_product_promotions.sql \
