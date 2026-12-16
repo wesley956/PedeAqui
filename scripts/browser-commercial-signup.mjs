@@ -1034,6 +1034,12 @@ async function verifyMerchantLayout(browser) {
       ...scope, conversation_id: conversation.id, contact_id: contact.id,
       direction: "inbound", sender_type: "contact", delivery_status: "received", body: messageBody,
     }));
+    const inbox = await read(admin.rpc("conversation_inbox_page_internal", {
+      p_organization_id: scope.organization_id, p_store_id: scope.store_id,
+      p_status: null, p_unread_only: false, p_search: null,
+      p_before_activity: null, p_before_id: null, p_limit: 40,
+    }));
+    assert.ok(inbox.rows.some(row => row.id === conversation.id && row.contact_name === contactName));
 
     const operator = await owner.context().newPage();
     await owner.close();
@@ -1057,8 +1063,12 @@ async function verifyMerchantLayout(browser) {
 
     for (const theme of ["light", "dark"]) {
       await operator.emulateMedia({ colorScheme: theme });
+      await operator.setViewportSize({ width: 1366, height: 900 });
       await openFixturePage(operator, "/cardapio/produtos");
       await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+      const sidebarLogo = operator.locator('.app-sidebar .brand-row [data-brand="pedeaqui-logo"]').filter({ visible: true });
+      const expectedLogo = theme === "dark" ? "/brand/pedeaqui-logo-on-dark.svg" : "/brand/pedeaqui-logo.svg";
+      assert.equal(await sidebarLogo.getAttribute("src"), expectedLogo);
       const catalog = operator.getByRole("list", { name: "Produtos do catálogo" });
       const actions = catalog.getByLabel(`Ações do produto ${productName}`);
       await catalog.getByText(productName, { exact: true }).waitFor();
@@ -1083,9 +1093,20 @@ async function verifyMerchantLayout(browser) {
       });
 
       await openFixturePage(operator, "/conversas");
-      const contactLink = operator.getByRole("link", { name: new RegExp(contactName) });
+      const contactLink = operator.locator(`a[href*="conversation=${conversation.id}"]`);
       const contextPanel = operator.getByRole("complementary", { name: "Contexto do atendimento" });
       await contextPanel.waitFor({ state: "hidden" });
+      try {
+        await waitForOperatorControl(operator, contactLink, "conversa da matriz visual");
+        await contactLink.getByText(contactName, { exact: true }).waitFor();
+      } catch (error) {
+        console.log("INBOX_LAYOUT_STATE", JSON.stringify({
+          path: new URL(operator.url()).pathname,
+          headings: await operator.getByRole("heading").allTextContents(),
+          linksToConversations: await operator.locator('a[href*="conversation="]').count(),
+        }));
+        throw error;
+      }
       await contactLink.click();
       const text = operator.getByText(messageBody, { exact: true }).filter({ visible: true }).first();
       await audit("conversas", theme, async width => {
