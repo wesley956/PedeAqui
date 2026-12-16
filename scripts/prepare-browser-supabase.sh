@@ -40,6 +40,10 @@ if ! supabase start --workdir "$fixture_root" -x studio,imgproxy,edge-runtime,lo
 fi
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -c 'create extension if not exists pg_cron with schema extensions' >/dev/null
 while IFS= read -r schema_name; do
+  if [[ "$schema_name" == 223_conversation_customer_attention.sql ]]; then
+    # Install the message paginator before the canonical file updates the inbox paginator.
+    psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260916150000_wpp04_inbox_pagination.sql" >/dev/null
+  fi
   echo "BROWSER_SCHEMA_APPLY=$schema_name"
   psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/sql/$schema_name" >/dev/null
 done < <(find "$project_root/supabase/sql" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | LC_ALL=C sort -t_ -k1,1n -k2,2)
