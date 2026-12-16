@@ -812,7 +812,10 @@ async function verifyOrderJourney(browser) {
   await received.waitFor();
   await customer.context().setOffline(true);
   try {
-    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), /ERR_INTERNET_DISCONNECTED/);
+    const offlineNavigationError = useWebKit
+      ? /WebKit encountered an internal error/
+      : /ERR_INTERNET_DISCONNECTED/;
+    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), offlineNavigationError);
   } finally {
     await customer.context().setOffline(false);
   }
@@ -967,9 +970,107 @@ async function verifyOrderJourney(browser) {
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 }
 
+async function verifyOrderLayout(browser) {
+  const { owner, store } = await signupFixture(browser, "essential");
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const customer = await pageFor(browser);
+  const customerName = "Cliente da matriz visual";
+  const evidence = "artifacts/browser-homologation/order-layout";
+  await mkdir(evidence, { recursive: true });
+  checks.orderLayouts = [];
+
+  try {
+    await read(admin.from("products").insert({
+      ...scope, name: productName, price_cents: 2500, active: true, availability: "available",
+    }));
+    await preparePickup(store);
+    await placeCardPickup(customer, store, { name: customerName, phone: "11955558888", method: "cash" });
+    const order = await read(admin.from("orders").select("display_number,total_cents,order_status")
+      .match(scope).eq("customer_name_snapshot", customerName).single());
+    assert.equal(Number(order.total_cents), 2500);
+    assert.equal(order.order_status, "pending_confirmation");
+
+    const operator = await owner.context().newPage();
+    await owner.close();
+    await openFixturePage(operator, "/pedidos");
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+    const orderViews = operator.getByRole("group", { name: "Visualização dos pedidos" });
+    const table = operator.getByRole("table", { name: "Pedidos ativos e próximas ações" });
+    const mobileActions = operator.getByRole("button", { name: `Mais ações do pedido ${order.display_number}` });
+    const mobileSummary = operator.getByRole("dialog", { name: `Pedido ${order.display_number}` });
+    const desktopSummary = operator.getByRole("complementary", { name: `Resumo do pedido ${order.display_number}` });
+
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+      for (const width of [320, 360, 390, 430, 768, 1024, 1366, 1440, 1920]) {
+        await operator.setViewportSize({ width, height: width <= 430 ? 844 : 900 });
+        const measure = async view => {
+          const bounds = await operator.evaluate(() => ({
+            viewport: document.documentElement.clientWidth,
+            content: document.documentElement.scrollWidth,
+          }));
+          assert.ok(bounds.content <= bounds.viewport + 1, `${theme}/${width}/${view}: ${JSON.stringify(bounds)}`);
+          checks.orderLayouts.push({ theme, width, view, ...bounds });
+        };
+
+        if (width <= 430) {
+          await orderViews.waitFor({ state: "hidden" });
+          await mobileActions.click();
+          await mobileSummary.getByText(productName, { exact: false }).waitFor();
+          await mobileSummary.getByRole("link", { name: "Abrir pedido completo" }).waitFor();
+          await measure("resumo móvel");
+          await operator.screenshot({ path: `${evidence}/${theme}-${width}-mobile.png` });
+          await mobileSummary.getByRole("button", { name: "Fechar", exact: true }).click();
+          await mobileSummary.waitFor({ state: "hidden" });
+          continue;
+        }
+
+        for (const view of ["Fila", "Lista", "Quadro"]) {
+          const toggle = orderViews.getByRole("button", { name: view, exact: true });
+          await toggle.click();
+          await operator.waitForFunction(name =>
+            Array.from(document.querySelectorAll('main button[aria-pressed="true"]'))
+              .some(button => button.textContent?.trim() === name), view);
+          await operator.getByText(customerName, { exact: true }).filter({ visible: true }).first().waitFor();
+          if (view === "Lista") {
+            await table.waitFor({ state: width > 900 ? "visible" : "hidden" });
+          }
+          if (view === "Fila") {
+            await operator.getByRole("button", { name: "Ver resumo", exact: true }).filter({ visible: true }).first().click();
+            await desktopSummary.getByText(productName, { exact: false }).waitFor();
+            await desktopSummary.getByText(/R\$\s*25,00/).first().waitFor();
+          }
+          await measure(view);
+          if ([768, 1366].includes(width)) {
+            await operator.screenshot({ path: `${evidence}/${theme}-${width}-${view.toLowerCase()}.png` });
+          }
+          if (view === "Fila") {
+            await desktopSummary.getByRole("button", { name: "Fechar", exact: true }).click();
+            await desktopSummary.waitFor({ state: "hidden" });
+          }
+        }
+      }
+    }
+
+    const current = await read(admin.from("orders").select("display_number,total_cents,order_status")
+      .match(scope).eq("customer_name_snapshot", customerName).single());
+    assert.deepEqual(current, order);
+    console.log("ORDER_LAYOUT_OK", JSON.stringify({ cases: checks.orderLayouts.length }));
+  } finally {
+    await customer.context().close();
+    await owner.context().close();
+  }
+}
+
 const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
+const verifyOrders = process.argv.includes("--order-layout");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -988,13 +1089,16 @@ try {
     await owner.context().close();
     await verifyScheduledPromotion(browser, store);
     console.log("COMMERCIAL_PROMOTION_OK", JSON.stringify(checks));
+  } else if (verifyOrders) {
+    await verifyOrderLayout(browser);
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const scenario = verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
+  const scenario = verifyOrders ? "order-layout" : verifyPlans ? "commercial-plan-signup"
+    : verifyPromotions ? "commercial-promotion" : "commercial-signup";
   const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }
