@@ -135,11 +135,13 @@ async function openFixturePage(page, pathname) {
   const target = `${app}${pathname}`;
   let response;
   for (let attempt = 0; attempt < 3; attempt++) {
+    const previousUrl = page.url();
     try {
       response = await page.goto(target, { waitUntil: "domcontentloaded" });
     } catch (error) {
-      // WebKit can receive a same-page refresh just after an order action.
-      if (!useWebKit || attempt === 2 || !String(error).includes(`is interrupted by another navigation to "${target}"`)) throw error;
+      // After a server action, WebKit may finish refreshing the page we just left.
+      const interruptedBy = /is interrupted by another navigation to "([^"]+)"/.exec(String(error))?.[1];
+      if (!useWebKit || attempt === 2 || (interruptedBy !== previousUrl && interruptedBy !== target)) throw error;
       await delay(750);
       continue;
     }
