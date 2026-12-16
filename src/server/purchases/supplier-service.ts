@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
 import { parseMoneyToCents } from "@/server/catalog/money";
 import { parseInventoryQuantity } from "@/server/inventory/values";
@@ -16,7 +17,7 @@ async function can(permission: PermissionKey, context: Awaited<ReturnType<typeof
 
 export class SupplierService {
   static async load() {
-    const context = await authorize(PERMISSIONS.SUPPLIERS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("suppliers", PERMISSIONS.SUPPLIERS_VIEW);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const [suppliersResult, configsResult, catalogResult, inventoryResult, inventoryConfigsResult, canManage] = await Promise.all([
@@ -40,7 +41,7 @@ export class SupplierService {
   }
 
   static async create(input: { name: string; legalName?: string | null; taxDocument?: string | null; email?: string | null; phone?: string | null; notes?: string | null; leadTimeDays: number; minimumOrder: string }) {
-    const context = await authorize(PERMISSIONS.SUPPLIERS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("suppliers", PERMISSIONS.SUPPLIERS_MANAGE);
     const storeId = requireStore(context.storeId);
     const leadTimeDays = z.number().int().min(0).max(365).parse(input.leadTimeDays);
     const minimumOrderCents = input.minimumOrder.trim() ? parseMoneyToCents(input.minimumOrder) : 0;
@@ -54,7 +55,7 @@ export class SupplierService {
   }
 
   static async configure(input: { supplierId: string; active: boolean; leadTimeDays: number; minimumOrder: string; notes?: string | null }) {
-    const context = await authorize(PERMISSIONS.SUPPLIERS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("suppliers", PERMISSIONS.SUPPLIERS_MANAGE);
     const storeId = requireStore(context.storeId);
     const supplierId = uuid.parse(input.supplierId);
     const minimumOrderCents = input.minimumOrder.trim() ? parseMoneyToCents(input.minimumOrder) : 0;
@@ -69,7 +70,7 @@ export class SupplierService {
   }
 
   static async upsertCatalog(input: { supplierId: string; inventoryItemId: string; active: boolean; preferred: boolean; supplierSku?: string | null; purchaseUnitLabel: string; baseUnitsPerPurchaseUnit: string; unitCostInput: string }) {
-    const context = await authorize(PERMISSIONS.SUPPLIERS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("suppliers", PERMISSIONS.SUPPLIERS_MANAGE);
     const storeId = requireStore(context.storeId);
     const supplierId = uuid.parse(input.supplierId); const inventoryItemId = uuid.parse(input.inventoryItemId);
     const factor = parseInventoryQuantity(input.baseUnitsPerPurchaseUnit);

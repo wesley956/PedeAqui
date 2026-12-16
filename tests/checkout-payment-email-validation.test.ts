@@ -8,3 +8,11 @@ describe("payment email validation", () => {
     await expect(result).rejects.toBeInstanceOf(CheckoutError);
   });
 });
+
+describe("checkout phone validation", () => {
+  it.each(["123", "00-00-0000", "1".repeat(16)])("reports invalid WhatsApp numbers before touching the cart: %s", async (phone) => {
+    await expect(CheckoutService.saveIdentity("fake-store", "fake-token", {
+      name: "Cliente Teste", phone, email: null,
+    })).rejects.toMatchObject({ code: "invalid_phone" });
+  });
+});

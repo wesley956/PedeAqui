@@ -50,7 +50,7 @@ describe("refined public checkout", () => {
     expect(service).toContain("static async saveSchedule");
     expect(page).toContain("growthEnabled && benefits");
     expect(page).toContain("applyCheckoutBenefitsAction");
-    expect(benefitActions).toContain("StoreModuleStateService.isEnabled");
+    expect(benefitActions).toContain("StoreModuleStateService.isAvailableUnderPlan");
   });
 
   it("uses one customer-facing confirmation with server-side review before creation", () => {

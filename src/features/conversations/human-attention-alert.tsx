@@ -92,17 +92,17 @@ export function HumanAttentionAlert({ storeId, alert }: { storeId: string; alert
   const params = new URLSearchParams({ status: "waiting_agent" });
   if (current.firstConversationId) params.set("conversation", current.firstConversationId);
   const label = current.count === 1
-    ? "1 cliente está aguardando atendimento humano"
-    : `${current.count} clientes estão aguardando atendimento humano`;
+    ? "1 solicitação de atendimento pendente"
+    : `${current.count} solicitações de atendimento pendentes`;
 
   return (
     <div className={styles.banner} role="alert" aria-live="assertive">
       <span className={styles.pulse} aria-hidden />
       <div className={styles.copy}>
         <strong>{label}</strong>
-        <span>O automático está pausado nessas conversas até alguém assumir.</span>
+        <span>Clientes que pediram falar com a equipe e ainda não receberam resposta.</span>
       </div>
-      <Link className={styles.action} href={`/conversas?${params.toString()}`}>Atender agora</Link>
+      <Link className={styles.action} href={`/conversas?${params.toString()}`}>Ver solicitações</Link>
     </div>
   );
 }

@@ -10,7 +10,7 @@ export type MarketingCard = {
   href?: string;
 };
 
-export function MarketingShell({ children }: { children: ReactNode }) {
+export function MarketingShell({ children, signupHref = "/cadastro" }: { children: ReactNode; signupHref?: string }) {
   return (
     <div className={styles.site}>
       <a href="#conteudo-comercial" className={styles.skipLink}>Pular para o conteúdo</a>
@@ -37,7 +37,7 @@ export function MarketingShell({ children }: { children: ReactNode }) {
 
           <div className={styles.headerActions}>
             <Link href="/login" className={styles.secondaryButton}>Entrar</Link>
-            <Link href="/cadastro" className={styles.primaryButton}>Começar agora</Link>
+            <Link href={signupHref} className={styles.primaryButton}>Começar agora</Link>
           </div>
         </div>
 
@@ -162,7 +162,7 @@ export function FlowSteps({ steps }: { steps: Array<{ title: string; description
   );
 }
 
-export function CommercialCta({ title, description }: { title: string; description: string }) {
+export function CommercialCta({ title, description, signupHref = "/cadastro" }: { title: string; description: string; signupHref?: string }) {
   return (
     <section className={styles.ctaSection}>
       <div>
@@ -170,7 +170,7 @@ export function CommercialCta({ title, description }: { title: string; descripti
         <p>{description}</p>
       </div>
       <div className={styles.ctaActions}>
-        <Link href="/cadastro" className={styles.darkButton}>Criar minha conta</Link>
+        <Link href={signupHref} className={styles.darkButton}>Criar minha conta</Link>
         <Link href="/login" className={styles.lightButton}>Já uso o PedeAqui</Link>
       </div>
     </section>

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution } from "@/lib/auth/signup-attribution";
 import { HomeClientRedirect } from "@/components/navigation/home-client-redirect";
 import {
   CommercialCta,
@@ -38,23 +39,25 @@ const productCards = [
   },
 ];
 
-export default async function HomePage() {
+export default async function HomePage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await getAuthenticatedUser();
 
   if (user) {
     const href = await StartRouteService.resolve();
     return <HomeClientRedirect href={href} />;
   }
+  const attribution = readSignupAttribution(await searchParams);
+  const signupHref = withSignupAttribution("/cadastro", attribution);
 
   return (
-    <MarketingShell>
+    <MarketingShell signupHref={signupHref}>
       <MarketingHero
         eyebrow="Pedidos próprios, operação organizada"
         title={<>Seu cliente pede. <span style={{ color: "var(--brand-primary)" }}>O PedeAqui organiza.</span></>}
         description="Tenha um cardápio por link e receba os pedidos em um fluxo claro para atendimento, preparo, retirada ou entrega. O cliente entende como pedir e sua equipe entende o que fazer depois."
       >
         <div className={styles.heroActions}>
-          <Link href="/cadastro" className={styles.primaryButton}>Criar minha conta</Link>
+          <Link href={signupHref} className={styles.primaryButton}>Criar minha conta</Link>
           <Link href="/login" className={styles.secondaryButton}>Entrar no painel</Link>
         </div>
         <div className={styles.heroPoints}>
@@ -130,12 +133,12 @@ export default async function HomePage() {
       >
         <MarketingCards cards={[
           { eyebrow: "Visão completa", title: "Todos os recursos", description: "Veja cardápio, clientes, impressão, entrega, cashback, pontos e outras áreas organizadas pelo que elas resolvem.", href: "/recursos" },
-          { eyebrow: "Comercial", title: "Planos e preços", description: "Compare os pacotes ativos, os valores mensais e a opção personalizada sem tabela técnica escondida.", href: "/planos" },
+          { eyebrow: "Comercial", title: "Planos e preços", description: "Compare os pacotes ativos, os valores mensais e a opção personalizada sem tabela técnica escondida.", href: withSignupAttribution("/planos", attribution) },
           { eyebrow: "Acesso", title: "Já é cliente?", description: "Entre no painel pela nova tela de login, mantendo o mesmo acesso e as mesmas regras de segurança.", href: "/login" },
         ]} />
       </MarketingSection>
 
-      <CommercialCta title="Quer ver o PedeAqui funcionando na sua rotina?" description="Crie sua conta ou entre no painel se você já usa o sistema." />
+      <CommercialCta title="Quer ver o PedeAqui funcionando na sua rotina?" description="Crie sua conta ou entre no painel se você já usa o sistema." signupHref={signupHref} />
     </MarketingShell>
   );
 }

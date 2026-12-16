@@ -7,12 +7,18 @@ on:
       - "src/**"
       - "tests/**"
       - "scripts/browser-homologation.mjs"
+      - "scripts/browser-commercial-signup.mjs"
       - "scripts/browser-order-print-reliability.mjs"
       - "scripts/browser-event-store-closure.mjs"
       - "scripts/prepare-browser-supabase.sh"
       - "supabase/sql/**"
+      - "supabase/migrations/20260910162000_scheduled_product_promotions.sql"
+      - "supabase/migrations/20260911180613_promotion_campaigns_v2.sql"
+      - "supabase/migrations/20260915155500_int11_order_creation_channel.sql"
+      - "supabase/migrations/20260924064200_saas_06_private_promotion_schedule_rpc.sql"
       - "supabase/migrations/20261111224213_public_item_notes_setting.sql"
       - "supabase/tests/browser_public_fixture.sql"
+      - "supabase/tests/browser_subscription_activation.sql"
       - ".github/workflows/browser-homologation.yml"
 
 permissions:
@@ -42,8 +48,10 @@ jobs:
 
       - name: Prepare isolated database and public fixtures
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq postgresql-client >/dev/null
+          if ! command -v psql >/dev/null; then
+            sudo apt-get -o Dir::Etc::sourcelist=sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- update -qq
+            sudo apt-get install -y -qq postgresql-client >/dev/null
+          fi
           bash scripts/prepare-browser-supabase.sh
 
       - name: Install project dependencies
@@ -101,6 +109,17 @@ jobs:
       - name: Run public browser homologation
         run: node scripts/browser-homologation.mjs
 
+      - name: Validate commercial signup and first order on disposable services
+        id: commercial-order
+        run: node scripts/browser-commercial-signup.mjs
+      - name: Validate plan entitlements for commercial signup
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --plans
+
+      - name: Verify scheduled promotion pricing on disposable services
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --promotions
+
       - name: Verify event closure and reopening on real public pages
         run: node scripts/browser-event-store-closure.mjs
 
@@ -127,4 +146,8 @@ jobs:
 
       - name: Destroy disposable Supabase
         if: always()
-        run: supabase stop --no-backup --workdir "$RUNNER_TEMP/pedeaqui-browser-supabase"
+        run: |
+          fixture_dir="$RUNNER_TEMP/pedeaqui-browser-supabase"
+          if [ -f "$fixture_dir/supabase/config.toml" ]; then
+            supabase stop --no-backup --workdir "$fixture_dir"
+          fi

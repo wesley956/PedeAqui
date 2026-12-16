@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-11-27",
+  "capturedAt": "2026-12-11",
   "migrations": [
     [
       "20260823090844",
@@ -564,6 +564,26 @@
     [
       "20261127051641",
       "pdv_events"
+    ],
+    [
+      "20261209230550",
+      "pdv_repeat_modifiers"
+    ],
+    [
+      "20261211222108",
+      "whatsapp_stale_business_pause_recovery"
+    ],
+    [
+      "20261211223818",
+      "customer_requested_attention_snapshot"
+    ],
+    [
+      "20261211224046",
+      "customer_attention_unanswered_requests"
+    ],
+    [
+      "20261211225430",
+      "customer_attention_scoped_lookup"
     ]
   ]
 }

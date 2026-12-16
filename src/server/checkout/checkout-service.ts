@@ -112,7 +112,7 @@ export class CheckoutService {
       PublicMenuService.getMenu(storeSlug),
       CustomerRecognitionService.resolve(cartResult.store.organization_id, cartResult.store.id, recognitionToken),
       this.listDeliveryNeighborhoods(admin, cartResult.store),
-      StoreModuleStateService.isEnabled(cartResult.store.organization_id, cartResult.store.id, "growth"),
+      StoreModuleStateService.isAvailableUnderPlan(cartResult.store.organization_id, cartResult.store.id, "growth"),
       this.schedulingAllowed(cartResult.store),
     ]);
     if (!menu) throw new CheckoutError("menu_unavailable", "Cardápio indisponível");
@@ -120,11 +120,23 @@ export class CheckoutService {
   }
 
   static async saveIdentity(storeSlug: string, token: string, input: CheckoutIdentityInput) {
-    const values = this.parseInput(checkoutIdentitySchema.safeParse(input), "invalid_identity", "Confira seu nome, WhatsApp e e-mail");
+    const parsed = checkoutIdentitySchema.safeParse(input);
+    if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path[0] === "phone")) {
+        throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
+      }
+      throw new CheckoutError("invalid_identity", "Confira seu nome, WhatsApp e e-mail");
+    }
+    const values = parsed.data;
+    let phoneNormalized: string | null;
+    try {
+      phoneNormalized = normalizePhone(values.phone);
+    } catch {
+      throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
+    }
+    if (!phoneNormalized) throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
     const cartResult = await this.requireCart(storeSlug, token);
     const admin = createAdminClient();
-    const phoneNormalized = normalizePhone(values.phone);
-    if (!phoneNormalized) throw new CheckoutError("invalid_phone", "Telefone inválido");
     const { data: existing, error: customerError } = await admin.from("customers").select("id")
       .eq("organization_id", cartResult.store.organization_id).eq("phone_normalized", phoneNormalized).is("deleted_at", null).maybeSingle();
     if (customerError) throw customerError;

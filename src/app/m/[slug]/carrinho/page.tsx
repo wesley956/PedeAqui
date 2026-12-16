@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { PedeAquiLogo } from "@/components/brand/pedeaqui-brand";
+import { FallbackImage } from "@/components/ui/fallback-image";
 import { removeCartItemAction, updateCartQuantityAction } from "@/features/cart/actions";
 import { StoreOrderStatus } from "@/features/menu/store-order-status";
 import { StoreOperationalStatusService } from "@/server/menu/store-operational-status";
@@ -53,8 +54,9 @@ export default async function PublicCartPage({ params, searchParams }: { params:
       const parts = item.modifiers.map(modifierPart);
       const compactModifiers = parts.length > 4;
       const editLabel = item.modifiers.length > 0 ? "Editar sabores/opções" : item.gas ? "Editar opção" : "Editar item";
+      const imageFallback = <div className={styles.placeholder} aria-hidden>Sem foto</div>;
       return <article key={item.id} className={`card ${styles.item} ${invalid ? styles.itemInvalid : ""}`}>
-        {item.product_image_url_snapshot ? <img src={item.product_image_url_snapshot} alt="" width={72} height={72} loading="lazy" decoding="async" className={styles.image} /> : <div className={styles.placeholder} aria-hidden>Sem foto</div>}
+        {item.product_image_url_snapshot ? <FallbackImage src={item.product_image_url_snapshot} width={72} height={72} loading="lazy" decoding="async" className={styles.image} fallback={imageFallback} /> : imageFallback}
         <div className={styles.itemBody}>
           <div className={styles.itemTop}><div className={styles.itemIdentity}><span className={styles.itemName}>{item.product_name_snapshot}</span>{invalid ? <span className={styles.invalidLabel}>{item.validation_status === "unavailable" ? "INDISPONÍVEL" : "OPÇÕES ALTERADAS"}</span> : null}</div><span className={styles.itemPrice}>{money(Number(item.line_total_cents))}</span></div>
           {parts.length > 0 ? compactModifiers ? <details className={styles.modifierDetails}><summary>{parts.slice(0, 3).join(" · ")} · +{parts.length - 3} opção(ões)</summary><div className={styles.meta}>{parts.join(" · ")}</div></details> : <div className={styles.meta}>{parts.join(" · ")}</div> : null}

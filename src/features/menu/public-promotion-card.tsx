@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { FallbackImage } from "@/components/ui/fallback-image";
 import type { PublicMenu } from "@/server/menu/schemas";
 import { ProductImageFallback } from "./product-image-fallback";
 import styles from "./menu-browser.module.css";
@@ -32,16 +33,14 @@ export function PublicPromotionCard({
     >
       {showImage ? (
         product.image_url ? (
-          // Catalog uploads are pre-sized WebP files; raw rendering preserves arbitrary legacy HTTPS URLs.
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
+          <FallbackImage
             src={product.image_url}
-            alt=""
             width={220}
             height={112}
             loading="lazy"
             decoding="async"
             className={styles.promotionImage}
+            fallback={<ProductImageFallback className={styles.promotionPlaceholder} />}
           />
         ) : (
           <ProductImageFallback className={styles.promotionPlaceholder} />

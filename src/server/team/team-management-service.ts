@@ -2,14 +2,14 @@ import "server-only";
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorizeOrganization } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS } from "@/server/access/permissions";
 
 const uuid = z.string().uuid();
 
 export class TeamManagementService {
   static async load() {
-    const context = await authorizeOrganization(PERMISSIONS.TEAM_VIEW);
+    const context = await ModuleAccessService.requireWithOrganizationPermission("team", PERMISSIONS.TEAM_VIEW);
     const admin = createAdminClient();
     const [members, storeRoles, roles, stores, invitations, authUsers] = await Promise.all([
       admin.from("organization_members")
@@ -90,7 +90,7 @@ export class TeamManagementService {
 
   static async suspendMember(memberId: string) {
     const id = uuid.parse(memberId);
-    const context = await authorizeOrganization(PERMISSIONS.TEAM_MANAGE);
+    const context = await ModuleAccessService.requireWithOrganizationPermission("team", PERMISSIONS.TEAM_MANAGE);
     const { data, error } = await createAdminClient().rpc("team_suspend_member_internal", {
       p_organization_id: context.organizationId,
       p_member_id: id,
@@ -102,7 +102,7 @@ export class TeamManagementService {
 
   static async cancelInvitation(invitationId: string) {
     const id = uuid.parse(invitationId);
-    const context = await authorizeOrganization(PERMISSIONS.TEAM_MANAGE);
+    const context = await ModuleAccessService.requireWithOrganizationPermission("team", PERMISSIONS.TEAM_MANAGE);
     const { data, error } = await createAdminClient().rpc("team_cancel_invitation_internal", {
       p_organization_id: context.organizationId,
       p_invitation_id: id,

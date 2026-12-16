@@ -20,6 +20,7 @@ type Props = {
   pixEmail?: string | null;
   defaultValue?: string | null;
   defaultChangeFor?: string;
+  fieldError?: { field: "email" | "changeFor"; id: string };
   choicesClassName?: string;
   groupsClassName?: string;
   groupClassName?: string;
@@ -57,6 +58,7 @@ export function PaymentMethodFields({
   pixEmail = null,
   defaultValue = null,
   defaultChangeFor = "",
+  fieldError,
   choicesClassName,
   groupsClassName,
   groupClassName,
@@ -107,12 +109,13 @@ export function PaymentMethodFields({
               {selection === item.value && selected?.method === "pix" ? (
                 <label className={fieldClassName}>
                   <span>{selected.hostedCheckout ? "E-mail para o comprovante" : "E-mail para o comprovante do Pix"}</span>
-                  <input className={inputClassName} type="email" name="email" autoComplete="email" inputMode="email" defaultValue={pixEmail ?? ""} required placeholder="voce@email.com" />
+                  <input className={inputClassName} type="email" name="email" autoComplete="email" inputMode="email" defaultValue={pixEmail ?? ""} required placeholder="voce@email.com" aria-invalid={fieldError?.field === "email" ? true : undefined} aria-describedby={fieldError?.field === "email" ? fieldError.id : undefined} />
                 </label>
               ) : null}
               {selection === item.value && selected?.method === "cash" ? (
                 <CashChangeFields
                   defaultChangeFor={defaultChangeFor}
+                  errorId={fieldError?.field === "changeFor" ? fieldError.id : undefined}
                   inputClassName={inputClassName}
                   fieldClassName={fieldClassName}
                   choicesClassName={cashChoicesClassName}

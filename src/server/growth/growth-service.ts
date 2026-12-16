@@ -7,6 +7,7 @@ import { AuditService } from "@/server/audit/audit-service";
 import { CartService } from "@/server/cart/cart-service";
 import { hashCartToken } from "@/server/cart/cart-token";
 import { ModuleAccessService } from "@/server/modules/module-access-service";
+import { StoreModuleStateService } from "@/server/modules/store-module-state-service";
 import { emptyGrowthMetrics, type GrowthMetrics } from "@/server/growth/growth-observability";
 import {
   automationInputSchema,
@@ -438,6 +439,9 @@ export class GrowthService {
     const values = cartBenefitsSchema.parse(input);
     const current = await CartService.getCart(storeSlug, token);
     if (!current.cart || !("store" in current) || !current.store) throw new Error("Carrinho indisponível.");
+    if (!await StoreModuleStateService.isAvailableUnderPlan(current.store.organization_id, current.store.id, "growth")) {
+      throw new Error("Benefícios não estão disponíveis nesta loja.");
+    }
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("growth_set_cart_benefits_internal", {
       p_store_id: current.store.id,

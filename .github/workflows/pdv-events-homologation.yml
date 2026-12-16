@@ -9,6 +9,8 @@ on:
       - 'src/server/conversations/automation-hours-service.ts'
       - 'supabase/migrations/*pdv_events.sql'
       - 'scripts/*pdv-events*'
+      - 'scripts/*pdv-repeat*'
+      - 'supabase/migrations/*pdv_repeat_modifiers.sql'
       - '.github/workflows/pdv-events-homologation.yml'
 permissions:
   contents: read
@@ -31,9 +33,13 @@ jobs:
         run: node scripts/test-pdv-events-postgres.mjs
       - name: Prove event UI, retry, stock limit and cart preservation
         run: node scripts/browser-pdv-events.mjs
+      - name: Prove repeated flavors, prices and Events on mobile and desktop
+        run: node scripts/browser-pdv-repeat-modifiers.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: pdv-1355-isolated
-          path: artifacts/pdv-1355
+          path: |
+            artifacts/pdv-1355
+            artifacts/pdv-1370
           if-no-files-found: error

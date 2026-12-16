@@ -1,0 +1,939 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
+import { createClient } from "@supabase/supabase-js";
+import { chromium, devices } from "playwright";
+import AxeBuilder from "@axe-core/playwright";
+
+const app = "http://127.0.0.1:3000";
+const supabase = "http://127.0.0.1:54321";
+const mailpit = "http://127.0.0.1:54324";
+assert.equal(process.env.GITHUB_ACTIONS, "true");
+assert.equal(new URL(process.env.BASE_URL).origin, app);
+assert.equal(new URL(process.env.APP_URL).origin, app);
+assert.equal(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin, supabase);
+assert.ok(process.env.SUPABASE_SERVICE_ROLE_KEY);
+
+const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+  auth: { autoRefreshToken: false, persistSession: false },
+});
+const unique = randomUUID().slice(0, 8);
+const productName = "Lanche de homologação";
+const checks = {};
+
+async function read(query) {
+  const { data, error } = await query;
+  if (error) throw new Error(`Fixture database: ${error.code ?? "unknown"} ${error.message}`);
+  return data;
+}
+
+async function findSignupEmail(email) {
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const response = await fetch(`${mailpit}/api/v1/messages`);
+    assert.ok(response.ok, "Disposable mailbox is reachable");
+    const { messages } = await response.json();
+    const message = messages?.find(item => item.To?.some(address => address.Address === email));
+    if (message) {
+      const detail = await fetch(`${mailpit}/api/v1/message/${encodeURIComponent(message.ID)}`);
+      assert.ok(detail.ok, "Signup email payload is available");
+      return (await detail.json()).HTML;
+    }
+    await delay(1000);
+  }
+  throw new Error("Signup email did not arrive in the disposable mailbox");
+}
+
+async function preparePickup(store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  await read(admin.from("store_menu_settings").upsert({
+    ...scope, allow_pickup: true, allow_delivery: false, active: true, accepting_orders: true, paused_at: null,
+  }, { onConflict: "store_id" }));
+  const hours = Array.from({ length: 7 }, (_, weekday) => [
+    { ...scope, weekday, opens_at: "00:00", closes_at: "12:00", closes_next_day: false },
+    { ...scope, weekday, opens_at: "12:00", closes_at: "00:00", closes_next_day: true },
+  ]).flat();
+  await read(admin.from("store_hours").upsert(hours, {
+    onConflict: "store_id,weekday,opens_at,closes_at,closes_next_day",
+  }));
+  await read(admin.from("store_payment_methods").upsert({
+    ...scope, method: "cash", enabled: true,
+  }, { onConflict: "store_id,method" }));
+}
+
+function allowFixtureRequest(route) {
+  const { origin } = new URL(route.request().url());
+  return [app, supabase].includes(origin) ? route.continue() : route.abort();
+}
+
+async function pageFor(browser, options = devices["Pixel 7"]) {
+  const context = await browser.newContext({ ...options, serviceWorkers: "block" });
+  await context.route("**/*", allowFixtureRequest);
+  return context.newPage();
+}
+
+async function tabTo(page, control) {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    if (await control.evaluate(element => element === document.activeElement)) return;
+    await page.keyboard.press("Tab");
+  }
+  assert.fail("Checkout control was unreachable after 40 Tab presses");
+}
+
+async function verifySoldOutCart(browser, store) {
+  const shopper = await pageFor(browser);
+  const product = await read(admin.from("products").select("id,availability,image_url")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
+  const updateProduct = values => read(admin.from("products").update(values)
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
+  const missingImage = `${supabase}/storage/v1/object/public/catalog-media/missing-${unique}.webp`;
+  await updateProduct({ image_url: missingImage });
+  await openFixturePage(shopper, `/m/${store.slug}`);
+  await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
+  const cartPath = `${app}/m/${store.slug}/carrinho`;
+  await shopper.goto(cartPath);
+  const line = shopper.locator("article").filter({ hasText: productName });
+  await line.waitFor();
+  try {
+    const snapshots = await read(admin.from("cart_items").select("product_image_url_snapshot")
+      .eq("store_id", store.id).eq("product_id", product.id));
+    assert.deepEqual(snapshots, [{ product_image_url_snapshot: missingImage }]);
+    await line.getByText("Sem foto", { exact: true }).waitFor();
+    checks.cartUsesFallbackForUnavailableImage = true;
+    await updateProduct({ availability: "sold_out" });
+    await shopper.reload();
+    const itemStates = await read(admin.from("cart_items").select("validation_status")
+      .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("product_id", product.id));
+    const observed = await shopper.locator("main").innerText();
+    assert.ok(await line.getByText("INDISPONÍVEL", { exact: true }).count(),
+      `Sold-out cart: ${JSON.stringify({ itemStates, view: observed.slice(0, 950) })}`);
+    await shopper.getByText("Corrija o carrinho para continuar", { exact: true }).waitFor();
+    assert.equal(await shopper.getByRole("link", { name: /Continuar →/ }).count(), 0);
+    const total = shopper.locator('[aria-label="Continuar pedido"] strong');
+    assert.match(await total.innerText(), /R\$\s*0,00/);
+    await line.getByRole("button", { name: "Remover" }).click();
+    await shopper.getByRole("heading", { name: "Seu carrinho está vazio" }).waitFor();
+    checks.soldOutItemExcludedAndRemoved = true;
+  } finally {
+    await updateProduct({ availability: product.availability, image_url: product.image_url });
+    await shopper.context().close();
+  }
+}
+
+async function openFixturePage(page, pathname) {
+  let response;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
+    if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
+    await delay(750);
+  }
+  assert.equal(response?.status(), 200, `Fixture page ${pathname} did not load`);
+  assert.equal(new URL(page.url()).pathname, pathname, "Fixture session did not reach the requested page");
+}
+
+async function waitForOperatorControl(operator, control, label) {
+  const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+  // Next can stream an upstream error after already sending HTTP 200. Retry only
+  // that explicit read failure; never retry a business action or hide a missing button.
+  const readRetryDelays = [750, 1500, 3000, 6000];
+  for (let attempt = 0; ; attempt++) {
+    const state = await Promise.race([
+      control.waitFor({ state: "visible" }).then(() => "ready"),
+      streamedError.waitFor({ state: "visible" }).then(() => "read-error"),
+    ]);
+    if (state === "ready") return;
+    const retryDelay = readRetryDelays[attempt];
+    if (retryDelay === undefined) throw new Error(`Operator page still shows an upstream error before ${label}`);
+    checks.operatorReadRetries = (checks.operatorReadRetries ?? 0) + 1;
+    await delay(retryDelay);
+    await openFixturePage(operator, new URL(operator.url()).pathname);
+  }
+}
+
+function observeTransitions(operator, store, order, transitions) {
+  const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
+  async function advance(label, field, expected) {
+    const button = operator.getByRole("button", { name: label, exact: true });
+    await waitForOperatorControl(operator, button, label);
+    await button.click();
+    let state;
+    for (let attempt = 0; attempt < 25; attempt++) {
+      state = await orderState();
+      if (state[field] === expected) {
+        checks[transitions] ??= {};
+        checks[transitions][expected] = true;
+        return;
+      }
+      await delay(400);
+    }
+    const feedback = await operator.getByRole("alert").allTextContents();
+    assert.equal(state[field], expected, `${label} did not persist ${field}. ${feedback.join(" | ")}`);
+  }
+
+  return { advance, orderState };
+}
+
+async function placeCardPickup(customer, store, { name, phone, method }) {
+  await openFixturePage(customer, `/m/${store.slug}`);
+  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  assert.equal(await customer.locator('input[name="paymentMethod"][value="pix"]').count(), 0);
+  await customer.locator('input[name="phone"]').fill(phone);
+  await customer.locator('input[name="name"]').fill(name);
+  await customer.locator(`input[name="paymentMethod"][value="${method}"]`).check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+}
+
+async function verifyCardOrderExit(browser, operator, store, outcome) {
+  const customer = await pageFor(browser);
+  const rejected = outcome === "rejected";
+  const phone = rejected ? "11977777777" : "11966666666";
+  const name = rejected ? "Cliente Recusa" : "Cliente Cancelamento";
+  const method = rejected ? "debit_card" : "credit_card";
+  const reason = rejected ? "Item indisponível na loja de teste" : "Cancelamento solicitado na loja de teste";
+  await placeCardPickup(customer, store, { name, phone, method });
+  const selectOrder = () => read(admin.from("orders")
+    .select("id,order_status,payment_status,total_cents,payment_method_snapshot,cancel_reason")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id)
+    .eq("customer_name_snapshot", name).single());
+  const order = await selectOrder();
+  assert.equal(order.payment_method_snapshot, method);
+  assert.equal(Number(order.total_cents), 2500);
+  assert.equal(order.payment_status, "pending");
+  const detail = `/pedidos/${order.id}`;
+  const { advance } = observeTransitions(operator, store, order, `${outcome}Transitions`);
+  await openFixturePage(operator, detail);
+  if (!rejected) {
+    await advance("Aceitar pedido", "order_status", "confirmed");
+    await openFixturePage(operator, detail);
+  }
+  const reasonLabel = rejected ? "Motivo da recusa" : "Motivo do cancelamento";
+  const reasonField = operator.getByLabel(reasonLabel);
+  await waitForOperatorControl(operator, reasonField, reasonLabel);
+  await reasonField.fill(reason);
+  await advance(rejected ? "Recusar pedido" : "Cancelar pedido", "order_status", outcome);
+  const terminal = await selectOrder();
+  if (!rejected) assert.equal(terminal.cancel_reason, reason);
+  const transition = await read(admin.from("order_state_history").select("reason")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("order_id", order.id)
+    .eq("state_domain", "order").eq("to_state", outcome).single());
+  assert.equal(transition.reason, reason);
+  assert.notEqual(terminal.payment_status, "paid");
+  await customer.reload();
+  await customer.locator('[aria-label="Progresso do pedido"]').getByText(rejected ? "Pedido recusado" : "Pedido cancelado", { exact: true }).waitFor();
+  await openFixturePage(operator, "/pedidos/historico");
+  const entry = operator.locator("article").filter({ hasText: name });
+  await entry.getByText(rejected ? "Recusado" : "Cancelado", { exact: true }).waitFor();
+  await entry.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+  await customer.context().close();
+}
+
+async function verifyPriceChangeAtConfirmation(browser, store) {
+  const shopper = await pageFor(browser);
+  const scopeProduct = () => admin.from("products").select("id,price_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName);
+  const product = await read(scopeProduct().single());
+  const setPrice = price => read(admin.from("products").update({ price_cents: price })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id)
+    .select("id").single());
+  const customerName = "Cliente Preço Revisado";
+  const ordersForCustomer = () => read(admin.from("orders").select("total_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("customer_name_snapshot", customerName));
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.locator('input[name="name"]').fill(customerName);
+    await shopper.locator('input[name="phone"]').fill("11944444444");
+    await shopper.locator('input[name="paymentMethod"][value="cash"]').check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    const oldTotal = shopper.getByRole("button", { name: /Confirmar pedido.*25,00/ });
+    await oldTotal.waitFor();
+    await setPrice(2900);
+    await oldTotal.click();
+    const newTotal = shopper.getByRole("button", { name: /Confirmar pedido.*29,00/ });
+    await newTotal.waitFor();
+    assert.deepEqual(await ordersForCustomer(), []);
+    await newTotal.click();
+    await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
+    const orders = await ordersForCustomer();
+    assert.equal(orders.length, 1);
+    assert.equal(Number(orders[0].total_cents), 2900);
+    checks.changedPriceRequiresNewConfirmation = true;
+  } finally {
+    await setPrice(product.price_cents);
+    await shopper.context().close();
+  }
+}
+
+async function verifyPixProviderVisibility(browser, store) {
+  const shopper = await pageFor(browser);
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const config = () => admin.from("order_payment_provider_configs");
+  const provider = await read(config().insert({
+    ...scope, provider: "mercado_pago", environment: "test", enabled: false,
+    // These references do not resolve to credentials. The fixture only reads checkout.
+    access_token_secret_id: randomUUID(), webhook_secret_id: randomUUID(),
+  }).select("id").single());
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    const pixOption = shopper.locator('input[name="paymentMethod"][value="pix"]');
+    assert.equal(await pixOption.count(), 0);
+    await read(config().update({ enabled: true }).match(scope).eq("id", provider.id).select("id").single());
+    await openFixturePage(shopper, `/m/${store.slug}/checkout`);
+    await pixOption.waitFor();
+    assert.ok(await pixOption.isEnabled());
+    checks.pixVisibleOnlyWhenProviderEnabled = true;
+  } finally {
+    await read(config().delete().match(scope).eq("id", provider.id));
+    await shopper.context().close();
+  }
+}
+
+async function verifyScheduledPromotion(browser, store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const product = await read(admin.from("products").select("id,price_cents").match(scope).eq("name", productName).single());
+  const promotion = await read(admin.from("product_promotions").insert({
+    ...scope, product_id: product.id, promotional_price_cents: 1900, weekdays: [0, 1, 2, 3, 4, 5, 6],
+    label: "Oferta de homologação", active: true,
+  }).select("id").single());
+  const shopper = await pageFor(browser);
+  const customerName = "Cliente Promoção";
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    const promotions = shopper.locator("[data-menu-section]").filter({
+      has: shopper.getByRole("heading", { name: /Promoções/ }),
+    });
+    const addProduct = shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` });
+    await promotions.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    assert.equal(await addProduct.count(), 2);
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.locator('input[name="name"]').fill(customerName);
+    await shopper.locator('input[name="phone"]').fill("11944443333");
+    await shopper.locator('input[name="paymentMethod"][value="cash"]').check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await shopper.getByRole("button", { name: /Confirmar pedido.*19,00/ }).click();
+    await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
+    const order = await read(admin.from("orders").select("id,total_cents").match(scope).eq("customer_name_snapshot", customerName).single());
+    const line = await read(admin.from("order_items").select("product_id,unit_base_price_cents").match(scope).eq("order_id", order.id).single());
+    assert.equal(Number(order.total_cents), 1900);
+    assert.deepEqual(line, { product_id: product.id, unit_base_price_cents: 1900 });
+
+    await read(admin.from("product_promotions").update({ ends_on: "2000-01-01" }).match(scope).eq("id", promotion.id).select("id").single());
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    assert.equal(await promotions.count(), 0);
+    assert.equal(await addProduct.count(), 1);
+    const storedLine = await read(admin.from("order_items").select("unit_base_price_cents").match(scope).eq("order_id", order.id).single());
+    assert.equal(storedLine.unit_base_price_cents, 1900);
+    checks.scheduledPromotionPricePersistedAndExpired = true;
+  } finally {
+    await read(admin.from("product_promotions").delete().match(scope).eq("id", promotion.id));
+    await shopper.context().close();
+  }
+}
+
+async function verifyRepeatedOptions(browser, store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const product = await read(admin.from("products").select("id").eq("organization_id", store.organization_id)
+    .eq("store_id", store.id).eq("name", productName).single());
+  const group = await read(admin.from("modifier_groups").insert({
+    ...scope, name: "Extras de homologação", min_selection: 2, max_selection: 3, required: true,
+    selection_mode: "quantity_per_option",
+  }).select("id").single());
+  await read(admin.from("modifiers").insert([
+    { ...scope, modifier_group_id: group.id, name: "Queijo de teste", price_cents: 200 },
+    { ...scope, modifier_group_id: group.id, name: "Molho de teste", price_cents: 100 },
+  ]));
+  await read(admin.from("product_modifier_groups").insert({ ...scope, product_id: product.id, modifier_group_id: group.id }));
+  const customer = await pageFor(browser);
+  await customer.goto(`${app}/m/${store.slug}/produto/${product.id}`);
+  const cheese = customer.getByRole("button", { name: "Adicionar uma unidade de Queijo de teste" });
+  const sauce = customer.getByRole("button", { name: "Adicionar uma unidade de Molho de teste" });
+  const submit = customer.locator('[aria-label="Quantidade e adicionar"] button[type="submit"]');
+  await cheese.click();
+  await submit.click();
+  assert.equal(await customer.locator("fieldset input:invalid").count(), 1);
+  await cheese.click();
+  assert.equal(await customer.locator("fieldset input:invalid").count(), 0);
+  await sauce.click();
+  assert.ok(await cheese.isDisabled());
+  assert.ok(await sauce.isDisabled());
+  await submit.click();
+  await customer.waitForURL(url => !url.pathname.endsWith(`/produto/${product.id}`));
+  await customer.goto(`${app}/m/${store.slug}/carrinho`);
+  const item = customer.locator("article").filter({ hasText: productName });
+  await item.getByText(/2x Queijo de teste/).waitFor();
+  await item.getByText(/Molho de teste/).waitFor();
+  assert.match(await customer.locator('[aria-label="Continuar pedido"] strong').innerText(), /R\$\s*30,00/);
+  await customer.getByRole("link", { name: /Continuar →/ }).click();
+  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  await customer.locator('input[name="name"]').fill("Cliente Adicionais");
+  await customer.locator('input[name="phone"]').fill("11933333333");
+  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.getByRole("button", { name: /Confirmar pedido.*30,00/ }).click();
+  await customer.waitForURL(url => url.pathname.startsWith(`/m/${store.slug}/pedido/`));
+
+  const order = await read(admin.from("orders").select("id,total_cents")
+    .match(scope).eq("customer_name_snapshot", "Cliente Adicionais").single());
+  assert.equal(Number(order.total_cents), 3000);
+  const orderItem = await read(admin.from("order_items").select("id").match(scope)
+    .eq("order_id", order.id).single());
+  const options = await read(admin.from("order_item_modifiers")
+    .select("modifier_name_snapshot,quantity,unit_price_cents").match(scope)
+    .eq("order_item_id", orderItem.id).order("modifier_name_snapshot"));
+  assert.deepEqual(options.map(option => [option.modifier_name_snapshot, Number(option.quantity), Number(option.unit_price_cents)]), [
+    ["Molho de teste", 1, 100],
+    ["Queijo de teste", 2, 200],
+  ]);
+  await customer.getByText("Ver detalhes do pedido", { exact: true }).click();
+  await customer.getByText(/2x Queijo de teste/).waitFor();
+  await customer.getByText(/Molho de teste/).waitFor();
+  checks.repeatedOptionsAndLimits = true;
+  checks.repeatedOptionsPersistedInOrder = true;
+  await customer.context().close();
+}
+
+async function verifyReturningCustomer(customer, store, pickupOrderId) {
+  const pickup = await read(admin.from("orders").select("customer_id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", pickupOrderId).single());
+  assert.ok(pickup.customer_id);
+  const locations = [
+    { label: "Casa de teste", street: "Rua da Casa", number: "12", is_default: true },
+    { label: "Trabalho de teste", street: "Rua do Trabalho", number: "34", is_default: false },
+  ];
+  await read(admin.from("customer_addresses").insert(locations.map(address => ({
+    ...address, organization_id: store.organization_id, customer_id: pickup.customer_id,
+    city: "São Paulo", state: "SP", district: "Centro", postal_code: "01001000",
+  }))));
+  await openFixturePage(customer, `/m/${store.slug}`);
+  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await customer.getByText(/Que bom te ver de novo/).waitFor();
+  assert.equal(await customer.locator('input[name="name"]').inputValue(), "Cliente Homologação");
+  await customer.getByRole("button", { name: /^Entrega/ }).click();
+  // The quantity action saves the current shopper identity into the new checkout session.
+  await customer.getByRole("button", { name: `Aumentar ${productName}` }).click();
+  const addresses = customer.getByRole("radiogroup", { name: "Endereços salvos" });
+  try {
+    await addresses.getByText(/Rua da Casa, 12/).waitFor({ timeout: 10000 });
+  } catch (error) {
+    const sessions = await read(admin.from("checkout_sessions").select("customer_id,fulfillment_type")
+      .eq("store_id", store.id).order("updated_at", { ascending: false }).limit(1));
+    const fields = await customer.locator('input[name="fulfillmentType"],input[name="phone"]').evaluateAll(inputs =>
+      inputs.map(input => [input.name, input.name === "phone" ? input.value.length : input.value]));
+    throw new Error(JSON.stringify({ path: new URL(customer.url()).pathname, fields,
+      matchingCustomer: sessions[0]?.customer_id === pickup.customer_id, mode: sessions[0]?.fulfillment_type,
+      addressChoices: await addresses.getByRole("radio").count(),
+      errors: await customer.getByRole("alert").allTextContents() }), { cause: error });
+  }
+  const workAddress = addresses.getByRole("radio", { name: /Trabalho de teste/ });
+  await workAddress.check();
+  await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  await workAddress.check();
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const order = await read(admin.from("orders")
+    .select("customer_id,address_street_snapshot,address_number_snapshot,delivery_fee_cents,total_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id)
+    .eq("customer_id", pickup.customer_id).eq("fulfillment_type", "delivery").single());
+  assert.equal(order.address_street_snapshot, "Rua do Trabalho");
+  assert.equal(order.address_number_snapshot, "34");
+  assert.equal(Number(order.delivery_fee_cents), 700);
+  assert.equal(Number(order.total_cents), 5700);
+  checks.returningCustomerUsedSecondAddress = true;
+}
+
+async function completePickup(operator, customer, store, order, name = "Cliente Homologação") {
+  const detailPath = `/pedidos/${order.id}`;
+  const trackingStep = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await trackingStep.getByText("Pedido recebido", { exact: true }).waitFor();
+
+  const { advance, orderState } = observeTransitions(operator, store, order, name === "Cliente Homologação" ? "pickupTransitions" : "cardPickupTransitions");
+
+  for (const [label, field, expected] of [
+    ["Aceitar pedido", "order_status", "confirmed"],
+    ["Iniciar produção", "production_status", "preparing"],
+    ["Marcar pronto", "production_status", "ready"],
+    ["Liberar retirada", "fulfillment_status", "awaiting_pickup"],
+  ]) {
+    await openFixturePage(operator, detailPath);
+    await advance(label, field, expected);
+  }
+  await customer.reload();
+  await trackingStep.getByText("Pronto para retirada", { exact: true }).waitFor();
+  await openFixturePage(operator, detailPath);
+  await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
+
+  await openFixturePage(operator, "/pedidos");
+  await advance("Marcar pago", "payment_status", "paid");
+  await openFixturePage(operator, detailPath);
+  await advance("Concluir pedido", "order_status", "completed");
+  await openFixturePage(operator, "/pedidos/historico");
+  const history = operator.locator("article").filter({ hasText: name });
+  await history.getByText("Finalizado", { exact: true }).waitFor();
+  await history.locator(`a[href^="/pedidos/${order.id}"]`).waitFor();
+
+  await customer.reload();
+  await trackingStep.getByText("Retirado", { exact: true }).waitFor();
+  assert.deepEqual(await orderState(), {
+    order_status: "completed", production_status: "ready", fulfillment_status: "picked_up_by_customer", payment_status: "paid",
+  });
+}
+
+const segmentLabels = {
+  restaurant: "Restaurante / Lanchonete",
+  gas: "Revenda de gás",
+  generic_commerce: "Outro comércio",
+};
+
+const planLabels = { essential: "Essencial", professional: "Profissional", management: "Completo" };
+
+async function signupFixture(browser, planKey, businessType = "restaurant", entryPlanKey = planKey) {
+  const email = `commercial-${businessType}-${entryPlanKey}-${planKey}-${unique}@example.com`;
+  const shopName = `Loja ${businessType} ${entryPlanKey} ${planKey} ${unique}`;
+  const owner = await pageFor(browser);
+  await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
+  await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
+  const plan = owner.locator(`a[href^="/cadastro?plan=${entryPlanKey}"]`).first();
+  await plan.click();
+  await owner.locator('input[name="email"]').fill(email);
+  await owner.locator('input[name="password"]').fill(`PedeAqui!${unique}Q7`);
+  await owner.getByRole("button", { name: "Começar teste grátis" }).click();
+  await owner.waitForURL(url => url.pathname === "/login" && url.searchParams.get("status") === "check_email");
+  checks.registrationSubmitted = true;
+
+  const html = await findSignupEmail(email);
+  const link = await owner.evaluate(emailHtml => {
+    const document = new DOMParser().parseFromString(emailHtml, "text/html");
+    return [...document.querySelectorAll("a[href]")].map(item => item.href).find(href => href.includes("/auth/v1/verify"));
+  }, html);
+  assert.ok(link, "Signup email contains a verification link");
+  const verificationUrl = new URL(link);
+  assert.equal(verificationUrl.origin, supabase);
+  const callbackUrl = new URL(verificationUrl.searchParams.get("redirect_to"));
+  assert.equal(callbackUrl.origin, app);
+  assert.equal(callbackUrl.pathname, "/auth/callback");
+  try {
+    await owner.context().unroute("**/*", allowFixtureRequest);
+    await owner.goto(link, { waitUntil: "domcontentloaded" });
+    await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
+      waitUntil: "domcontentloaded", timeout: 10_000,
+    });
+  } catch {
+    throw new Error(`E-mail confirmation stopped before onboarding at ${new URL(owner.url()).pathname}`);
+  } finally {
+    await owner.context().route("**/*", allowFixtureRequest);
+  }
+  checks.emailConfirmed = true;
+  const signups = await read(admin.auth.admin.listUsers({ page: 1, perPage: 1000 }));
+  const registrant = signups.users.find(user => user.email === email);
+  assert.ok(registrant, "The disposable signup exists");
+  assert.deepEqual(registrant.user_metadata.signup_attribution, {
+    utm_source: "instagram", utm_medium: "paid_social", utm_campaign: "homologacao",
+  });
+  checks.instagramAttributionPersisted = true;
+
+  await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
+  await owner.getByRole("button", { name: "Continuar", exact: true }).click();
+  await owner.getByLabel("Nome da unidade").fill(shopName);
+  await owner.getByRole("button", { name: "Continuar", exact: true }).click();
+  await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
+  await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
+  await owner.getByRole("button", { name: "Continuar", exact: true }).click();
+  await owner.getByRole("heading", { name: "Confirme seu plano" }).waitFor();
+  const planField = owner.locator('input[name="planKey"]');
+  assert.equal(await planField.inputValue(), entryPlanKey);
+  if (entryPlanKey !== planKey) {
+    const selectedPlan = owner.getByRole("radio", { name: planLabels[planKey] });
+    await selectedPlan.check();
+  }
+  assert.equal(await planField.inputValue(), planKey);
+  await owner.getByRole("button", { name: "Continuar", exact: true }).click();
+  await owner.getByRole("heading", { name: "Confira antes de criar" }).waitFor();
+  await owner.getByRole("button", { name: "Criar e começar teste" }).click();
+  await owner.waitForURL(url => url.pathname === "/dashboard");
+
+  const store = await read(admin.from("stores").select("id,organization_id,slug,business_type").eq("name", shopName).single());
+  assert.equal(store.business_type, businessType);
+  const subscription = await read(admin.from("organization_subscriptions")
+    .select("status,trial_ends_at,plan_id,plan_version_id").eq("organization_id", store.organization_id).single());
+  assert.equal(subscription.status, "trialing");
+  assert.ok(Date.parse(subscription.trial_ends_at) > Date.now());
+  checks.storeAndTrialCreated = true;
+  return { owner, store, subscription };
+}
+
+const coreModules = ["dashboard", "orders", "catalog", "customers", "settings"];
+const professionalModules = [...coreModules, "conversations", "deliveries", "driver", "growth", "production"];
+const completeModules = [...professionalModules, "pdv", "cash", "finance", "inventory", "suppliers", "purchases", "team", "scale"];
+const expectedPlans = {
+  restaurant: { essential: coreModules, professional: professionalModules, management: [...completeModules, "dining"] },
+  gas: { essential: coreModules, professional: [...professionalModules, "gas_containers"], management: [...completeModules, "gas_containers"] },
+  generic_commerce: { essential: coreModules, professional: professionalModules, management: completeModules },
+};
+
+async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
+  const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
+  try {
+    const fixture = `${businessType}/${planKey}`;
+    const plan = await read(admin.from("plans").select("id,current_version_id").eq("key", planKey).single());
+    assert.equal(subscription.plan_id, plan.id, `Wrong subscription plan for ${fixture}`);
+    assert.equal(subscription.plan_version_id, plan.current_version_id, `Wrong subscription version for ${fixture}`);
+    const modules = await read(admin.from("store_modules").select("module_key,enabled")
+      .eq("organization_id", store.organization_id).eq("store_id", store.id));
+    const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
+    assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${fixture}`);
+    const commonRoutes = [
+      ["dining", "/salao", "Salão e mesas"], ["gas_containers", "/vasilhames", "Vasilhames"],
+      ["scale", "/escala", "Plano e expansão"],
+    ];
+    const restaurantRoutes = [
+      ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
+      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"], ["fiscal", "/fiscal", "Fiscal"],
+    ];
+    const routes = businessType === "restaurant" ? [...restaurantRoutes, ...commonRoutes] : commonRoutes;
+    for (const [module, pathname, heading] of routes) {
+      const allowed = expectedModules.includes(module);
+      await Promise.all([
+        owner.waitForURL(url => allowed
+          ? url.pathname === pathname
+          : url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === module),
+        owner.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" }),
+      ]);
+      if (allowed) {
+        await waitForOperatorControl(owner, owner.getByRole("heading", { name: heading, exact: true, level: 1 }), heading);
+        assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
+      }
+    }
+    return enabled;
+  } finally {
+    await owner.context().close();
+  }
+}
+
+async function prepareOrderFixture(browser) {
+  const { owner, store } = await signupFixture(browser, "essential");
+
+  await owner.goto(`${app}/cardapio/produtos/novo`);
+  await owner.locator('input[name="name"]').fill(productName);
+  await owner.locator('input[name="price"]').fill("25,00");
+  await owner.getByRole("button", { name: "Salvar produto" }).click();
+  await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
+  await preparePickup(store);
+  return { owner, store };
+}
+
+async function verifyCheckoutErrorFocus(browser, store) {
+  const shopper = await pageFor(browser);
+  try {
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await shopper.getByRole("button", { name: /^Retirada/ }).click();
+    await shopper.getByRole("textbox", { name: "WhatsApp", exact: true }).fill("123");
+    await shopper.getByRole("textbox", { name: "Nome", exact: true }).fill("Cliente Validação");
+    await shopper.getByRole("radio", { name: /Dinheiro/ }).check();
+    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await shopper.waitForURL(url => url.searchParams.get("erro") === "invalid_phone");
+    const field = shopper.locator('input[name="phone"][aria-invalid="true"]:focus');
+    await field.waitFor();
+    const description = await field.getAttribute("aria-describedby");
+    assert.ok(description?.split(" ").includes("erro-dados"));
+    assert.equal(await shopper.locator("#erro-dados").innerText(), "Informe um WhatsApp válido.");
+    const persistedOrders = await read(admin.from("orders").select("id").eq("store_id", store.id));
+    assert.deepEqual(persistedOrders, []);
+    checks.invalidPhoneFocusedAndDescribed = true;
+  } finally {
+    await shopper.context().close();
+  }
+}
+
+async function verifyOrderJourney(browser) {
+  const { owner, store } = await prepareOrderFixture(browser);
+  await verifySoldOutCart(browser, store);
+  await verifyCheckoutErrorFocus(browser, store);
+
+  const customer = await pageFor(browser);
+  await openFixturePage(customer, `/m/${store.slug}`);
+  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await customer.waitForURL(`**/m/${store.slug}/checkout`);
+  checks.productPublished = true;
+
+  const phoneField = customer.getByRole("textbox", { name: /^WhatsApp\b/ });
+  const nameField = customer.getByRole("textbox", { name: "Nome", exact: true });
+  const cashOption = customer.getByRole("radio", { name: /Dinheiro/ });
+  const reviewButton = customer.getByRole("button", { name: /Calcular total e revisar/ });
+  await tabTo(customer, phoneField);
+  await customer.keyboard.type("11999999999");
+  await tabTo(customer, nameField);
+  await customer.keyboard.type("Cliente Homologação");
+  await tabTo(customer, cashOption);
+  await customer.keyboard.press("Space");
+  assert.ok(await cashOption.isChecked());
+  const axe = await new AxeBuilder({ page: customer }).include("#checkout-expresso").analyze();
+  const serious = axe.violations.filter(violation => ["critical", "serious"].includes(violation.impact));
+  checks.checkoutAxeViolations = serious.map(({ id, impact, nodes }) => ({
+    id, impact, targets: nodes.map(node => node.target),
+  }));
+  assert.deepEqual(checks.checkoutAxeViolations, []);
+  await tabTo(customer, reviewButton);
+  await customer.keyboard.press("Enter");
+  await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  const ordersBeforeConfirmation = await read(admin.from("orders").select("id").eq("store_id", store.id));
+  assert.equal(ordersBeforeConfirmation.length, 0);
+  checks.checkoutReviewViaKeyboard = true;
+  const checkoutUrl = customer.url();
+  const setAcceptingOrders = acceptingOrders => read(admin.from("store_menu_settings")
+    .update({ accepting_orders: acceptingOrders, paused_at: acceptingOrders ? null : new Date().toISOString() })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).select("store_id").single());
+  await setAcceptingOrders(false);
+  try {
+    await customer.reload();
+    await customer.getByText(/A loja não está recebendo pedidos agora/).waitFor();
+    const checkoutButton = customer.getByRole("button", { name: /Calcular total e revisar|Confirmar pedido/ });
+    await checkoutButton.waitFor();
+    assert.ok(await checkoutButton.isDisabled());
+    const pausedOrders = await read(admin.from("orders").select("id").eq("store_id", store.id));
+    assert.deepEqual(pausedOrders, []);
+    checks.pausedCheckoutBlockedExistingCart = true;
+  } finally {
+    await setAcceptingOrders(true);
+  }
+  await customer.goto(checkoutUrl);
+  const operator = await pageFor(browser, {
+    viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
+  });
+  await owner.context().close();
+  const alertFeedReady = operator.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/order-alert/events" && response.ok());
+  await openFixturePage(operator, "/pedidos");
+  await alertFeedReady;
+  const incoming = operator.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
+  assert.equal(await incoming.count(), 0);
+  await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
+  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id));
+  assert.equal(orders.length, 1);
+  assert.ok(Number(orders[0].display_number) > 0);
+  assert.equal(orders[0].fulfillment_type, "pickup");
+  assert.equal(orders[0].payment_method_snapshot, "cash");
+  assert.equal(Number(orders[0].total_cents), 2500);
+  checks.firstPickupOrderPersisted = true;
+  await incoming.first().waitFor({ timeout: 45000 });
+  checks.newOrderAppearedOnOpenBoard = true;
+  const trackingUrl = customer.url();
+  const visitor = await pageFor(browser);
+  try {
+    const response = await visitor.goto(trackingUrl);
+    assert.equal(response?.status(), 404, "A shopper without the tracking session must not see the order");
+    assert.equal(await visitor.locator('[aria-label="Progresso do pedido"]').count(), 0);
+    checks.trackingRequiresShopperSession = true;
+  } finally {
+    await visitor.context().close();
+  }
+  const received = customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]')
+    .getByText("Pedido recebido", { exact: true });
+  await received.waitFor();
+  await customer.context().setOffline(true);
+  try {
+    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), /ERR_INTERNET_DISCONNECTED/);
+  } finally {
+    await customer.context().setOffline(false);
+  }
+  await customer.goto(trackingUrl);
+  await received.waitFor();
+  await customer.reload();
+  await received.waitFor();
+  assert.equal(customer.url(), trackingUrl);
+  const recoveredOrders = await read(admin.from("orders").select("id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id));
+  assert.deepEqual(recoveredOrders, [{ id: orders[0].id }]);
+  checks.doubleClickAndTrackingReconnect = true;
+
+  const printingScope = { organization_id: store.organization_id, store_id: store.id };
+  const printer = await read(admin.from("printers").insert({
+    ...printingScope, name: "Impressora descartável", connection_type: "system", status: "offline",
+  }).select("id").single());
+  const printJob = await read(admin.from("print_jobs").insert({
+    ...printingScope, order_id: orders[0].id, printer_id: printer.id, document_type: "kitchen",
+    template_key: "kitchen", status: "failed", attempts: 5, failed_at: new Date().toISOString(),
+    idempotency_key: `browser-failed-print-${orders[0].id}`, last_error: "Simulated printer failure",
+  }).select("id").single());
+  await openFixturePage(operator, `/pedidos/${orders[0].id}`);
+  const printDetails = operator.getByText("Impressões (1)", { exact: true });
+  await waitForOperatorControl(operator, printDetails, "Impressões");
+  await printDetails.click();
+  await operator.getByText(/Falha ao imprimir\. Verifique o agente/).waitFor();
+  await completePickup(operator, customer, store, orders[0]);
+  const printState = await read(admin.from("print_jobs").select("status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", printJob.id).single());
+  assert.equal(printState.status, "failed");
+  checks.orderCompletedWithFailedPrint = true;
+  checks.firstPickupOrderCompletedAndTracked = true;
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  await read(admin.from("store_delivery_settings").upsert({
+    ...scope, enabled: true, fee_mode: "neighborhood", require_neighborhood_match: true,
+  }, { onConflict: "store_id" }));
+  await read(admin.from("delivery_neighborhoods").insert({
+    ...scope, neighborhood_name: "Centro", neighborhood_key: "centro|sao-paulo|sp",
+    city: "São Paulo", state: "SP", fee_cents: 700, active: true,
+  }));
+  await read(admin.from("store_menu_settings").update({ allow_delivery: true })
+    .eq("organization_id", store.organization_id).eq("store_id", store.id));
+  await read(admin.from("store_operational_settings").upsert({
+    ...scope, delivery_operation_level: "manual", payment_completion_policy: "quick_confirmation",
+  }, { onConflict: "store_id" }));
+  const recipient = await pageFor(browser);
+  await openFixturePage(recipient, `/m/${store.slug}`);
+  await recipient.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+  await recipient.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+  await recipient.getByRole("button", { name: /^Entrega/ }).click();
+  await recipient.locator('input[name="phone"]').fill("11988888888");
+  await recipient.locator('input[name="name"]').fill("Cliente Entrega");
+  const district = recipient.getByRole("searchbox", { name: "Buscar bairro atendido" });
+  await district.fill("Bairro inexistente");
+  await recipient.getByText(/Ainda não entregamos nesse bairro/).waitFor();
+  await district.fill("Centro");
+  await recipient.getByRole("option", { name: /Centro.*7,00/ }).click();
+  await recipient.locator('input[name="street"]').fill("Rua de homologação");
+  await recipient.locator('input[name="number"]').fill("42");
+  await recipient.locator('input[name="paymentMethod"][value="cash"]').check();
+  await recipient.getByRole("button", { name: /Calcular total e revisar/ }).click();
+  await recipient.waitForURL(url => url.searchParams.get("erro") === "total_updated");
+  const deliveryCheckoutUrl = recipient.url();
+  const submitted = recipient.waitForEvent("requestfailed", {
+    predicate: request => request.method() === "POST" && request.url() === deliveryCheckoutUrl,
+  });
+  await recipient.route(url => url.href === deliveryCheckoutUrl, async route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const request = route.request();
+    // A separate HTTP client receives the committed response. The browser
+    // keeps its original cart cookie because the response never reaches it.
+    const headers = await request.allHeaders();
+    delete headers["content-length"];
+    await fetch(request.url(), {
+      method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+    });
+    await route.abort("connectionreset");
+  }, { times: 1 });
+  await recipient.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await submitted;
+  const committed = await read(admin.from("orders").select("id")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
+  await recipient.goto(deliveryCheckoutUrl);
+  await recipient.getByRole("heading", { name: /Pedido #\d+ recebido/ }).waitFor();
+  await recipient.getByRole("button", { name: "Abrir acompanhamento" }).click();
+  await recipient.waitForURL(url => url.pathname.endsWith(`/pedido/${committed.id}`));
+  checks.lostConfirmationRecoveredSameOrder = true;
+  await recipient.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const delivery = await read(admin.from("orders").select("id,delivery_fee_cents,total_cents,payment_method_snapshot")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
+  assert.equal(Number(delivery.delivery_fee_cents), 700);
+  assert.equal(Number(delivery.total_cents), 3200);
+  assert.equal(delivery.payment_method_snapshot, "cash");
+  checks.deliveryOrderWithNeighborhoodFee = true;
+  const detail = `/pedidos/${delivery.id}`;
+  const { advance, orderState } = observeTransitions(operator, store, delivery, "deliveryTransitions");
+  for (const [label, field, expected] of [
+    ["Aceitar pedido", "order_status", "confirmed"],
+    ["Iniciar produção", "production_status", "preparing"],
+    ["Marcar pronto", "production_status", "ready"],
+    ["Saiu para entrega", "fulfillment_status", "out_for_delivery"],
+  ]) {
+    await openFixturePage(operator, detail);
+    await advance(label, field, expected);
+  }
+  const step = recipient.locator('[aria-label="Progresso do pedido"] [aria-current="step"]');
+  await recipient.reload();
+  await step.getByText("Saiu para entrega", { exact: true }).first().waitFor();
+  await openFixturePage(operator, detail);
+  operator.once("dialog", async dialog => {
+    assert.equal(dialog.type(), "confirm");
+    assert.match(dialog.message(), /recebeu o pagamento/);
+    await dialog.accept();
+  });
+  await advance("Receber e finalizar", "order_status", "completed");
+  assert.deepEqual(await orderState(), {
+    order_status: "completed", production_status: "ready", fulfillment_status: "delivered", payment_status: "paid",
+  });
+  await recipient.reload();
+  await step.getByText("Entregue", { exact: true }).first().waitFor();
+  await openFixturePage(operator, "/pedidos/historico");
+  const deliveredHistory = operator.locator("article").filter({ hasText: "Cliente Entrega" });
+  await deliveredHistory.getByText("Finalizado", { exact: true }).waitFor();
+  await deliveredHistory.locator(`a[href^="/pedidos/${delivery.id}"]`).waitFor();
+  const evidence = "artifacts/browser-homologation";
+  await mkdir(evidence, { recursive: true });
+  await recipient.screenshot({ path: `${evidence}/commercial-customer-mobile-delivered.png`, fullPage: true });
+  await operator.screenshot({ path: `${evidence}/commercial-operator-desktop-history.png`, fullPage: true });
+  checks.deliveryCompletedAndTracked = true;
+  await read(admin.from("store_payment_methods").upsert(
+    ["debit_card", "credit_card", "pix"].map(method => ({ ...scope, method, enabled: true })),
+    { onConflict: "store_id,method" },
+  ));
+  await verifyCardOrderExit(browser, operator, store, "rejected");
+  await verifyCardOrderExit(browser, operator, store, "canceled");
+  checks.cardOrderExitsTracked = true;
+  const cardCustomer = await pageFor(browser);
+  const cardName = "Cliente Cartão Pago";
+  await placeCardPickup(cardCustomer, store, { name: cardName, phone: "11955555555", method: "debit_card" });
+  const paidPickup = await read(admin.from("orders").select("id,payment_method_snapshot,payment_status")
+    .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("customer_name_snapshot", cardName).single());
+  assert.equal(paidPickup.payment_method_snapshot, "debit_card");
+  assert.equal(paidPickup.payment_status, "pending");
+  await completePickup(operator, cardCustomer, store, paidPickup, cardName);
+  checks.cardPickupCompletedAndPixHiddenWithoutProvider = true;
+  await cardCustomer.context().close();
+  await verifyReturningCustomer(customer, store, orders[0].id);
+  await verifyPriceChangeAtConfirmation(browser, store);
+  await verifyPixProviderVisibility(browser, store);
+  await verifyRepeatedOptions(browser, store);
+  console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
+}
+
+const browser = await chromium.launch();
+const verifyPlans = process.argv.includes("--plans");
+const verifyPromotions = process.argv.includes("--promotions");
+try {
+  if (verifyPlans) {
+    checks.planEntitlements = {};
+    for (const [businessType, plans] of Object.entries(expectedPlans)) {
+      const segmentResults = {};
+      checks.planEntitlements[businessType] = segmentResults;
+      for (const [planKey, expectedModules] of Object.entries(plans)) {
+        segmentResults[planKey] = await verifyPlanEntitlements(browser, businessType, planKey, expectedModules);
+      }
+    }
+    console.log("COMMERCIAL_PLAN_SIGNUP_OK", JSON.stringify(checks.planEntitlements));
+    checks.planChangedDuringSignup = await verifyPlanEntitlements(browser, "restaurant", "essential", coreModules, "management");
+    console.log("COMMERCIAL_SIGNUP_PLAN_CHANGE_OK", JSON.stringify({ from: "management", to: "essential", enabled: checks.planChangedDuringSignup }));
+  } else if (verifyPromotions) {
+    const { owner, store } = await prepareOrderFixture(browser);
+    await owner.context().close();
+    await verifyScheduledPromotion(browser, store);
+    console.log("COMMERCIAL_PROMOTION_OK", JSON.stringify(checks));
+  } else {
+    await verifyOrderJourney(browser);
+  }
+} finally {
+  await browser.close();
+  await mkdir("artifacts/browser-homologation", { recursive: true });
+  const evidenceName = verifyPlans ? "commercial-plan-signup.json" : verifyPromotions ? "commercial-promotion.json" : "commercial-signup.json";
+  await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
+}

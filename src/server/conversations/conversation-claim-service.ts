@@ -1,8 +1,8 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
 const CLAIM_CONFLICT_MESSAGE = "conversation already assigned to another user";
 
@@ -20,7 +20,7 @@ function requireStoreId(storeId: string | null) {
 
 export class ConversationClaimService {
   static async assume(conversationId: string) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
 

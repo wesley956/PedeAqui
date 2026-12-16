@@ -4,15 +4,29 @@ import { friendlyPdvError } from "@/features/pdv/errors";
 import { posSaleSchema } from "@/server/pdv/schemas";
 
 const rpc = vi.hoisted(() => vi.fn(async () => ({ data: { order_id: "00000000-0000-4000-8000-000000000003", display_number: 1, total_cents: 1590, change_due_cents: 0, created: true }, error: null })));
+const requireModule = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("server-only", () => ({}));
 vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: () => ({ rpc }) }));
 vi.mock("@/server/access/authorize", () => ({ authorize: async () => ({ organizationId: "org", storeId: "store", userId: "actor" }), AuthorizationError: Error }));
+vi.mock("@/server/modules/module-access-service", () => ({ ModuleAccessService: { require: requireModule } }));
 vi.mock("@/server/payments/store-payment-method-service", () => ({ StorePaymentMethodService: {} }));
 import { PdvService } from "@/server/pdv/pdv-service";
 const draft = (patch: Partial<PaymentDraft> = {}): PaymentDraft => ({ id: "one", method: "pix", amountText: "", cashReceivedText: "", reference: "", ...patch });
 const item = { productId: "00000000-0000-4000-8000-000000000001", quantity: 1, note: "TESTE QA", modifierIds: [] };
 
 describe("PDV payment and fulfillment regressions", () => {
+  it("requires the PDV module even when the caller has order creation permission", async () => {
+    const error = new Error("Module unavailable: pdv (plan_denied)");
+    requireModule.mockRejectedValueOnce(error).mockRejectedValueOnce(error).mockRejectedValueOnce(error);
+    const input = posSaleSchema.parse({ items: [item], payments: [{ method: "cash", amountCents: 1590 }] });
+    const callsBefore = rpc.mock.calls.length;
+    await expect(PdvService.load()).rejects.toBe(error);
+    await expect(PdvService.searchCustomers("Cliente")).rejects.toBe(error);
+    await expect(PdvService.createSale(input, "pdv-plan-disabled")).rejects.toBe(error);
+    expect(requireModule).toHaveBeenCalledWith("pdv", { organizationId: "org", storeId: "store", userId: "actor" });
+    expect(rpc.mock.calls).toHaveLength(callsBefore);
+    expect(friendlyPdvError(error)).toContain("Confira os recursos do seu plano");
+  });
   for (const fulfillmentType of ["counter", "pickup"] as const) {
     for (const method of ["cash", "pix", "credit_card", "debit_card"] as const) {
       it(`sends ${method} with ${fulfillmentType} without losing the modality`, async () => {

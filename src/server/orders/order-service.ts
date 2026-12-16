@@ -38,6 +38,7 @@ type OrderModifierRow = {
   group_name_snapshot: string;
   modifier_name_snapshot: string;
   unit_price_cents: number;
+  quantity?: number;
 };
 
 export type OrderCreationChannel = "digital_menu" | "whatsapp";
@@ -232,7 +233,7 @@ export class OrderService {
     const itemIds = (items ?? []).map((item) => item.id);
     const modifiersResult = itemIds.length > 0
       ? await admin.from("order_item_modifiers")
-        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents")
+        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents, quantity")
         .eq("organization_id", context.organizationId).eq("store_id", storeId)
         .in("order_item_id", itemIds).order("created_at")
       : { data: [], error: null };

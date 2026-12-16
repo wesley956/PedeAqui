@@ -1,0 +1,70 @@
+{
+  "isolated": true,
+  "aclPreserved": true,
+  "rollbackTested": true,
+  "invalidSelectionsRejected": true,
+  "totals": [
+    {
+      "mode": "pos",
+      "label": "repeat",
+      "total": 4600,
+      "snapshots": [
+        {
+          "modifier_name_snapshot": "Frango",
+          "quantity": 2,
+          "unit_price_cents": 150
+        }
+      ],
+      "printJobs": 1
+    },
+    {
+      "mode": "pos",
+      "label": "mixed",
+      "total": 4300,
+      "snapshots": [
+        {
+          "modifier_name_snapshot": "Calabresa",
+          "quantity": 1,
+          "unit_price_cents": 0
+        },
+        {
+          "modifier_name_snapshot": "Frango",
+          "quantity": 1,
+          "unit_price_cents": 150
+        }
+      ],
+      "printJobs": 1
+    },
+    {
+      "mode": "events",
+      "label": "repeat",
+      "total": 4600,
+      "snapshots": [
+        {
+          "modifier_name_snapshot": "Frango",
+          "quantity": 2,
+          "unit_price_cents": 150
+        }
+      ],
+      "printJobs": 1
+    },
+    {
+      "mode": "events",
+      "label": "mixed",
+      "total": 4300,
+      "snapshots": [
+        {
+          "modifier_name_snapshot": "Calabresa",
+          "quantity": 1,
+          "unit_price_cents": 0
+        },
+        {
+          "modifier_name_snapshot": "Frango",
+          "quantity": 1,
+          "unit_price_cents": 150
+        }
+      ],
+      "printJobs": 1
+    }
+  ]
+}
