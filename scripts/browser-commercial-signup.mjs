@@ -907,6 +907,17 @@ async function verifyOrderJourney(browser) {
   console.log("COMMERCIAL_SIGNUP_OK", JSON.stringify(checks));
 }
 
+const layoutWidths = [320, 360, 390, 430, 768, 1024, 1366, 1440, 1920];
+
+async function measureLayout(page, { theme, width, view }) {
+  const bounds = await page.evaluate(() => ({
+    viewport: document.documentElement.clientWidth,
+    content: document.documentElement.scrollWidth,
+  }));
+  assert.ok(bounds.content <= bounds.viewport + 1, `${theme}/${width}/${view}: ${JSON.stringify(bounds)}`);
+  return { theme, width, view, ...bounds };
+}
+
 async function verifyOrderLayout(browser) {
   const { owner, store } = await signupFixture(browser, "essential");
   const scope = { organization_id: store.organization_id, store_id: store.id };
@@ -944,15 +955,10 @@ async function verifyOrderLayout(browser) {
     for (const theme of ["light", "dark"]) {
       await operator.emulateMedia({ colorScheme: theme });
       await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
-      for (const width of [320, 360, 390, 430, 768, 1024, 1366, 1440, 1920]) {
+      for (const width of layoutWidths) {
         await operator.setViewportSize({ width, height: width <= 430 ? 844 : 900 });
         const measure = async view => {
-          const bounds = await operator.evaluate(() => ({
-            viewport: document.documentElement.clientWidth,
-            content: document.documentElement.scrollWidth,
-          }));
-          assert.ok(bounds.content <= bounds.viewport + 1, `${theme}/${width}/${view}: ${JSON.stringify(bounds)}`);
-          checks.orderLayouts.push({ theme, width, view, ...bounds });
+          checks.orderLayouts.push(await measureLayout(operator, { theme, width, view }));
         };
 
         if (width <= 430) {
@@ -1004,10 +1010,105 @@ async function verifyOrderLayout(browser) {
   }
 }
 
+async function verifyMerchantLayout(browser) {
+  const { owner, store } = await signupFixture(browser, "management");
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const contactName = "Contato da matriz visual";
+  const messageBody = "Esta é uma mensagem fictícia para homologar a leitura da conversa.";
+  const evidence = "artifacts/browser-homologation/merchant-layout";
+  await mkdir(evidence, { recursive: true });
+  checks.merchantLayouts = [];
+
+  try {
+    await read(admin.from("products").insert({
+      ...scope, name: productName, price_cents: 2500, active: true, availability: "available",
+    }));
+    await preparePickup(store);
+    const contact = await read(admin.from("contacts").insert({
+      ...scope, channel: "manual", name: contactName,
+    }).select("id").single());
+    const conversation = await read(admin.from("conversations").insert({
+      ...scope, contact_id: contact.id, channel: "manual", last_message_at: new Date().toISOString(),
+    }).select("id").single());
+    await read(admin.from("messages").insert({
+      ...scope, conversation_id: conversation.id, contact_id: contact.id,
+      direction: "inbound", sender_type: "contact", delivery_status: "received", body: messageBody,
+    }));
+
+    const operator = await owner.context().newPage();
+    await owner.close();
+    await openFixturePage(operator, "/cardapio/produtos");
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+
+    const audit = async (view, theme, verify) => {
+      for (const width of layoutWidths) {
+        await operator.setViewportSize({ width, height: width <= 430 ? 844 : 900 });
+        await verify(width);
+        checks.merchantLayouts.push(await measureLayout(operator, { theme, width, view }));
+        if ([320, 768, 1366].includes(width)) {
+          await operator.screenshot({ path: `${evidence}/${theme}-${width}-${view}.png` });
+        }
+      }
+    };
+
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      await openFixturePage(operator, "/cardapio/produtos");
+      await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+      const catalog = operator.getByRole("list", { name: "Produtos do catálogo" });
+      const actions = catalog.getByLabel(`Ações do produto ${productName}`);
+      await catalog.getByText(productName, { exact: true }).waitFor();
+      await actions.click();
+      await audit("cardapio", theme, async () => {
+        await catalog.getByRole("link", { name: "Editar", exact: true }).waitFor();
+        await catalog.getByRole("switch", { name: new RegExp(productName) }).waitFor();
+      });
+
+      await operator.setViewportSize({ width: 1366, height: 900 });
+      await openFixturePage(operator, "/pdv");
+      await operator.getByRole("button", { name: new RegExp(productName) }).first().click();
+      const payment = operator.getByRole("group", { name: "Forma de pagamento" });
+      await payment.getByRole("button", { name: "Dinheiro", exact: true }).click();
+      await operator.getByRole("textbox", { name: "Valor recebido em dinheiro" }).fill("50,00");
+      const change = operator.locator("#pdv-bar-change");
+      const finalize = operator.getByRole("button", { name: /Finalizar.*25,00/ });
+      await audit("pdv", theme, async () => {
+        await finalize.waitFor();
+        assert.ok(await finalize.isEnabled());
+        assert.match(await change.innerText(), /25,00/);
+      });
+
+      await openFixturePage(operator, "/conversas");
+      const contactLink = operator.getByRole("link", { name: new RegExp(contactName) });
+      const contextPanel = operator.getByRole("complementary", { name: "Contexto do atendimento" });
+      await contextPanel.waitFor({ state: "hidden" });
+      await contactLink.click();
+      const text = operator.getByText(messageBody, { exact: true }).filter({ visible: true }).first();
+      await audit("conversas", theme, async width => {
+        await text.waitFor();
+        const fontSize = await text.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+        assert.ok(fontSize >= 13, `Conversation message was rendered at ${fontSize}px`);
+        if (width >= 1440) await contextPanel.waitFor();
+      });
+    }
+
+    assert.deepEqual(await read(admin.from("orders").select("id").match(scope)), []);
+    assert.equal((await read(admin.from("messages").select("id").match(scope))).length, 1);
+    console.log("MERCHANT_LAYOUT_OK", JSON.stringify({ cases: checks.merchantLayouts.length }));
+  } finally {
+    await owner.context().close();
+  }
+}
+
 const browser = await chromium.launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
+const verifyMerchants = process.argv.includes("--merchant-layout");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -1028,13 +1129,16 @@ try {
     console.log("COMMERCIAL_PROMOTION_OK", JSON.stringify(checks));
   } else if (verifyOrders) {
     await verifyOrderLayout(browser);
+  } else if (verifyMerchants) {
+    await verifyMerchantLayout(browser);
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const evidenceName = verifyOrders ? "order-layout.json"
+  const evidenceName = verifyMerchants ? "merchant-layout.json"
+    : verifyOrders ? "order-layout.json"
     : verifyPlans ? "commercial-plan-signup.json"
     : verifyPromotions ? "commercial-promotion.json" : "commercial-signup.json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
