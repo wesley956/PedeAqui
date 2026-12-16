@@ -63,14 +63,9 @@ async function preparePickup(store) {
   }, { onConflict: "store_id,method" }));
 }
 
-function allowFixtureRequest(route) {
-  const { origin } = new URL(route.request().url());
-  return [app, supabase].includes(origin) ? route.continue() : route.abort();
-}
-
 async function pageFor(browser, options = mobileDevice) {
   const context = await browser.newContext({ ...options, serviceWorkers: "block" });
-  await context.route("**/*", allowFixtureRequest);
+  await context.route(url => url.origin !== app && url.origin !== supabase, route => route.abort());
   return context.newPage();
 }
 
@@ -83,24 +78,33 @@ async function tabTo(page, control) {
 }
 
 async function verifySoldOutCart(browser, store) {
-  const shopper = await pageFor(browser);
+  const menu = await pageFor(browser);
   const product = await read(admin.from("products").select("id,availability,image_url")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
   const updateProduct = values => read(admin.from("products").update(values)
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
   const missingImage = `${supabase}/storage/v1/object/public/catalog-media/missing-${unique}.webp`;
   await updateProduct({ image_url: missingImage });
-  await openFixturePage(shopper, `/m/${store.slug}`);
-  await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
-  await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
-  const cartPath = `${app}/m/${store.slug}/carrinho`;
-  await shopper.goto(cartPath);
-  const line = shopper.locator("article").filter({ hasText: productName });
-  await line.waitFor();
   try {
+    await openFixturePage(menu, `/m/${store.slug}`);
+    await menu.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await menu.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
+    const shopper = await menu.context().newPage();
+    await menu.close();
+    await openFixturePage(shopper, `/m/${store.slug}/carrinho`);
+    const line = shopper.locator("article").filter({ hasText: productName });
     const snapshots = await read(admin.from("cart_items").select("product_image_url_snapshot")
       .eq("store_id", store.id).eq("product_id", product.id));
     assert.deepEqual(snapshots, [{ product_image_url_snapshot: missingImage }]);
+    try {
+      await line.waitFor();
+    } catch (error) {
+      console.log("CART_FIXTURE_STATE", JSON.stringify({
+        path: new URL(shopper.url()).pathname,
+        headings: await shopper.getByRole("heading").allTextContents(),
+      }));
+      throw error;
+    }
     await line.getByText("Sem foto", { exact: true }).waitFor();
     checks.cartUsesFallbackForUnavailableImage = true;
     await updateProduct({ availability: "sold_out" });
@@ -119,7 +123,7 @@ async function verifySoldOutCart(browser, store) {
     checks.soldOutItemExcludedAndRemoved = true;
   } finally {
     await updateProduct({ availability: product.availability, image_url: product.image_url });
-    await shopper.context().close();
+    await menu.context().close();
   }
 }
 
