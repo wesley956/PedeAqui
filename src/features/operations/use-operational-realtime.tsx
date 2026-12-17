@@ -3,7 +3,7 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { trackProductExperience } from "@/lib/product-experience/client";
 
 export type OperationalRealtimeStatus = "connecting" | "connected" | "degraded";
@@ -107,12 +107,12 @@ export function useOperationalRealtime<T extends RealtimeRow>({
           return;
         }
         apply({ eventType: payload.eventType, row, committedAt: payload.commit_timestamp });
-      })
-      .subscribe((next) => {
-        if (next === "SUBSCRIBED") updateStatus("connected");
-        else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) updateStatus("degraded");
-        else updateStatus("connecting");
       });
+    subscribeRealtimeChannel(channel, (next) => {
+      if (next === "SUBSCRIBED") updateStatus("connected");
+      else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) updateStatus("degraded");
+      else updateStatus("connecting");
+    });
     const reconcile = () => router.refresh();
     const regularTimer = window.setInterval(reconcile, reconcileEveryMs);
     const degradedTimer = window.setInterval(() => {

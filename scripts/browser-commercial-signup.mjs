@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { createClient } from "@supabase/supabase-js";
-import { chromium, devices } from "playwright";
+import { chromium, devices, webkit } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 
-const app = "http://127.0.0.1:3000";
-const supabase = "http://127.0.0.1:54321";
+const useWebKit = process.argv.includes("--webkit");
+const fixtureSupabase = "http://127.0.0.1:54321";
+const app = useWebKit ? "https://127.0.0.1:3443" : "http://127.0.0.1:3000";
+const supabase = useWebKit ? "https://127.0.0.1:54443" : fixtureSupabase;
 const mailpit = "http://127.0.0.1:54324";
 assert.equal(process.env.GITHUB_ACTIONS, "true");
 assert.equal(new URL(process.env.BASE_URL).origin, app);
@@ -15,12 +17,13 @@ assert.equal(new URL(process.env.APP_URL).origin, app);
 assert.equal(new URL(process.env.NEXT_PUBLIC_SUPABASE_URL).origin, supabase);
 assert.ok(process.env.SUPABASE_SERVICE_ROLE_KEY);
 
-const admin = createClient(supabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
+const admin = createClient(fixtureSupabase, process.env.SUPABASE_SERVICE_ROLE_KEY, {
   auth: { autoRefreshToken: false, persistSession: false },
 });
 const unique = randomUUID().slice(0, 8);
 const productName = "Lanche de homologação";
-const checks = {};
+const mobileDevice = devices[useWebKit ? "iPhone 14" : "Pixel 7"];
+const checks = { browser: useWebKit ? "webkit" : "chromium" };
 
 async function read(query) {
   const { data, error } = await query;
@@ -61,14 +64,12 @@ async function preparePickup(store) {
   }, { onConflict: "store_id,method" }));
 }
 
-function allowFixtureRequest(route) {
-  const { origin } = new URL(route.request().url());
-  return [app, supabase].includes(origin) ? route.continue() : route.abort();
-}
+const isExternalFixtureUrl = url => url.origin !== app && url.origin !== supabase;
+const blockExternalFixtureRequest = route => route.abort();
 
-async function pageFor(browser, options = devices["Pixel 7"]) {
-  const context = await browser.newContext({ ...options, serviceWorkers: "block" });
-  await context.route("**/*", allowFixtureRequest);
+async function pageFor(browser, options = mobileDevice) {
+  const context = await browser.newContext({ ...options, serviceWorkers: "block", ignoreHTTPSErrors: useWebKit });
+  await context.route(isExternalFixtureUrl, blockExternalFixtureRequest);
   return context.newPage();
 }
 
@@ -81,24 +82,33 @@ async function tabTo(page, control) {
 }
 
 async function verifySoldOutCart(browser, store) {
-  const shopper = await pageFor(browser);
+  const menu = await pageFor(browser);
   const product = await read(admin.from("products").select("id,availability,image_url")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("name", productName).single());
   const updateProduct = values => read(admin.from("products").update(values)
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", product.id).select("id").single());
   const missingImage = `${supabase}/storage/v1/object/public/catalog-media/missing-${unique}.webp`;
   await updateProduct({ image_url: missingImage });
-  await openFixturePage(shopper, `/m/${store.slug}`);
-  await shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
-  await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
-  const cartPath = `${app}/m/${store.slug}/carrinho`;
-  await shopper.goto(cartPath);
-  const line = shopper.locator("article").filter({ hasText: productName });
-  await line.waitFor();
   try {
+    await openFixturePage(menu, `/m/${store.slug}`);
+    await menu.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
+    await menu.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).waitFor();
+    const shopper = await menu.context().newPage();
+    await menu.close();
+    await openFixturePage(shopper, `/m/${store.slug}/carrinho`);
+    const line = shopper.locator("article").filter({ hasText: productName });
     const snapshots = await read(admin.from("cart_items").select("product_image_url_snapshot")
       .eq("store_id", store.id).eq("product_id", product.id));
     assert.deepEqual(snapshots, [{ product_image_url_snapshot: missingImage }]);
+    try {
+      await line.waitFor();
+    } catch (error) {
+      console.log("CART_FIXTURE_STATE", JSON.stringify({
+        path: new URL(shopper.url()).pathname,
+        headings: await shopper.getByRole("heading").allTextContents(),
+      }));
+      throw error;
+    }
     await line.getByText("Sem foto", { exact: true }).waitFor();
     checks.cartUsesFallbackForUnavailableImage = true;
     await updateProduct({ availability: "sold_out" });
@@ -117,14 +127,24 @@ async function verifySoldOutCart(browser, store) {
     checks.soldOutItemExcludedAndRemoved = true;
   } finally {
     await updateProduct({ availability: product.availability, image_url: product.image_url });
-    await shopper.context().close();
+    await menu.context().close();
   }
 }
 
 async function openFixturePage(page, pathname) {
+  const target = `${app}${pathname}`;
   let response;
   for (let attempt = 0; attempt < 3; attempt++) {
-    response = await page.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" });
+    const previousUrl = page.url();
+    try {
+      response = await page.goto(target, { waitUntil: "domcontentloaded" });
+    } catch (error) {
+      // After a server action, WebKit may finish refreshing the page we just left.
+      const interruptedBy = /is interrupted by another navigation to "([^"]+)"/.exec(String(error))?.[1];
+      if (!useWebKit || attempt === 2 || (interruptedBy !== previousUrl && interruptedBy !== target)) throw error;
+      await delay(750);
+      continue;
+    }
     if (response?.status() !== 500 && response?.status() !== 502 && response?.status() !== 503) break;
     await delay(750);
   }
@@ -155,7 +175,10 @@ function observeTransitions(operator, store, order, transitions) {
   const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
   async function advance(label, field, expected) {
-    const button = operator.getByRole("button", { name: label, exact: true });
+    const orderForms = operator.locator("form").filter({
+      has: operator.locator(`input[name="orderId"][value="${order.id}"]`),
+    });
+    const button = orderForms.getByRole("button", { name: label, exact: true });
     await waitForOperatorControl(operator, button, label);
     await button.click();
     let state;
@@ -259,7 +282,18 @@ async function verifyPriceChangeAtConfirmation(browser, store) {
     await setPrice(2900);
     await oldTotal.click();
     const newTotal = shopper.getByRole("button", { name: /Confirmar pedido.*29,00/ });
-    await newTotal.waitFor();
+    try {
+      await newTotal.waitFor();
+    } catch (error) {
+      const url = new URL(shopper.url());
+      const shownTotal = await shopper.locator('input[name="expectedTotalCents"]').evaluateAll(fields =>
+        fields[0]?.value ?? null);
+      console.log("CHECKOUT_REPRICE_FIXTURE_STATE", JSON.stringify({
+        path: url.pathname, checkoutError: url.searchParams.get("erro"), shownTotal,
+        orderCount: (await ordersForCustomer()).length,
+      }));
+      throw error;
+    }
     assert.deepEqual(await ordersForCustomer(), []);
     await newTotal.click();
     await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
@@ -478,8 +512,42 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   await openFixturePage(operator, detailPath);
   await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
 
-  await openFixturePage(operator, "/pedidos");
-  await advance("Marcar pago", "payment_status", "paid");
+  // Use a separate board tab so the preceding detail action finishes on its own page.
+  const paymentBoard = await operator.context().newPage();
+  try {
+    await openFixturePage(paymentBoard, "/pedidos");
+    if (useWebKit) {
+      // Realtime status changes only after the board client has mounted.
+      await paymentBoard.locator('.operational-realtime-status[data-status]:not([data-status="connecting"])')
+        .first().waitFor({ state: "attached" });
+    }
+    const posts = [];
+    const boardPath = new URL(paymentBoard.url()).pathname;
+    const onResponse = response => {
+      if (response.request().method() === "POST" && new URL(response.url()).pathname === boardPath) {
+        posts.push({ status: response.status(), action: Boolean(response.request().headers()["next-action"]) });
+      }
+    };
+    const onFailed = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === boardPath) {
+        posts.push({ failure: request.failure()?.errorText });
+      }
+    };
+    paymentBoard.on("response", onResponse);
+    paymentBoard.on("requestfailed", onFailed);
+    const payment = observeTransitions(paymentBoard, store, order, name === "Cliente Homologação" ? "pickupTransitions" : "cardPickupTransitions");
+    try {
+      await payment.advance("Marcar pago", "payment_status", "paid");
+    } catch (error) {
+      console.log("PAYMENT_BOARD_REQUESTS", JSON.stringify({ browser: checks.browser, posts }));
+      throw error;
+    } finally {
+      paymentBoard.off("response", onResponse);
+      paymentBoard.off("requestfailed", onFailed);
+    }
+  } finally {
+    await paymentBoard.close();
+  }
   await openFixturePage(operator, detailPath);
   await advance("Concluir pedido", "order_status", "completed");
   await openFixturePage(operator, "/pedidos/historico");
@@ -523,20 +591,21 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   }, html);
   assert.ok(link, "Signup email contains a verification link");
   const verificationUrl = new URL(link);
-  assert.equal(verificationUrl.origin, supabase);
+  assert.ok([fixtureSupabase, supabase].includes(verificationUrl.origin));
+  const browserVerificationUrl = new URL(verificationUrl.pathname + verificationUrl.search, supabase);
   const callbackUrl = new URL(verificationUrl.searchParams.get("redirect_to"));
   assert.equal(callbackUrl.origin, app);
   assert.equal(callbackUrl.pathname, "/auth/callback");
   try {
-    await owner.context().unroute("**/*", allowFixtureRequest);
-    await owner.goto(link, { waitUntil: "domcontentloaded" });
+    await owner.context().unroute(isExternalFixtureUrl, blockExternalFixtureRequest);
+    await owner.goto(browserVerificationUrl.href, { waitUntil: "domcontentloaded" });
     await owner.waitForURL(url => url.pathname === "/onboarding" && url.searchParams.get("plan") === entryPlanKey, {
       waitUntil: "domcontentloaded", timeout: 10_000,
     });
   } catch {
     throw new Error(`E-mail confirmation stopped before onboarding at ${new URL(owner.url()).pathname}`);
   } finally {
-    await owner.context().route("**/*", allowFixtureRequest);
+    await owner.context().route(isExternalFixtureUrl, blockExternalFixtureRequest);
   }
   checks.emailConfirmed = true;
   const signups = await read(admin.auth.admin.listUsers({ page: 1, perPage: 1000 }));
@@ -547,9 +616,9 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   });
   checks.instagramAttributionPersisted = true;
 
-  await owner.getByLabel("Nome da empresa").fill(`Empresa Comercial ${unique}`);
+  await owner.getByLabel("Nome da empresa").pressSequentially(`Empresa Comercial ${unique}`);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
-  await owner.getByLabel("Nome da unidade").fill(shopName);
+  await owner.getByLabel("Nome da unidade").pressSequentially(shopName);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
   await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
@@ -646,11 +715,49 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
 }
 
 async function prepareOrderFixture(browser) {
-  const { owner, store } = await signupFixture(browser, "essential");
+  const { owner: signup, store } = await signupFixture(browser, "essential");
+  // WebKit can cancel in-flight Next.js prefetches during a hard navigation.
+  // Open the editor in the same authenticated context with a fresh document.
+  const owner = await signup.context().newPage();
+  await signup.close();
 
-  await owner.goto(`${app}/cardapio/produtos/novo`);
-  await owner.locator('input[name="name"]').fill(productName);
-  await owner.locator('input[name="price"]').fill("25,00");
+  const clientErrors = [];
+  owner.on("pageerror", error => clientErrors.push({ name: error.name, message: error.message.slice(0, 300) }));
+  await openFixturePage(owner, "/cardapio/produtos/novo");
+  const productNameField = owner.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ });
+  const productPriceField = owner.getByRole("textbox", { name: /^Preço(?:\s+Obrigatório)?$/ });
+  const readError = owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+  await owner.waitForLoadState("load");
+  try {
+    for (let attempt = 0; ; attempt++) {
+      await waitForOperatorControl(owner, productNameField, "Nome do produto");
+      try {
+        await productNameField.fill(productName, { timeout: 5000 });
+        await productPriceField.fill("25,00", { timeout: 5000 });
+        assert.equal(await productNameField.inputValue(), productName);
+        assert.equal(await productPriceField.inputValue(), "25,00");
+        break;
+      } catch (error) {
+        if (attempt >= 2 || !await readError.isVisible()) throw error;
+        await openFixturePage(owner, "/cardapio/produtos/novo");
+        await owner.waitForLoadState("load");
+      }
+    }
+  } catch (error) {
+    const editorFields = await owner.locator("main input[name]").evaluateAll(fields => fields.map(field => field.name));
+    const headings = await owner.getByRole("heading").allTextContents();
+    const mainText = await owner.locator("main").evaluateAll(elements => elements[0]?.innerText.slice(0, 350) ?? null);
+    console.log("PRODUCT_EDITOR_FIXTURE_STATE", JSON.stringify({
+      path: new URL(owner.url()).pathname, editorFields, headings, mainText, clientErrors,
+    }));
+    throw error;
+  }
+  const closeGuide = owner.getByRole("button", { name: "Fechar guia", exact: true });
+  if (await closeGuide.isVisible()) {
+    await closeGuide.click();
+    await closeGuide.waitFor({ state: "hidden" });
+    checks.onboardingGuideDismissed = true;
+  }
   await owner.getByRole("button", { name: "Salvar produto" }).click();
   await owner.getByRole("status").filter({ hasText: /produto.*(criado|salvo|cadastro)/i }).waitFor();
   await preparePickup(store);
@@ -772,7 +879,10 @@ async function verifyOrderJourney(browser) {
   await received.waitFor();
   await customer.context().setOffline(true);
   try {
-    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), /ERR_INTERNET_DISCONNECTED/);
+    const offlineNavigationError = useWebKit
+      ? /WebKit encountered an internal error/
+      : /ERR_INTERNET_DISCONNECTED/;
+    await assert.rejects(customer.reload({ waitUntil: "domcontentloaded" }), offlineNavigationError);
   } finally {
     await customer.context().setOffline(false);
   }
@@ -840,20 +950,60 @@ async function verifyOrderJourney(browser) {
   const submitted = recipient.waitForEvent("requestfailed", {
     predicate: request => request.method() === "POST" && request.url() === deliveryCheckoutUrl,
   });
-  await recipient.route(url => url.href === deliveryCheckoutUrl, async route => {
-    if (route.request().method() !== "POST") return route.fallback();
+  const relayFinished = Promise.withResolvers();
+  const matchesCheckout = url => url.href === deliveryCheckoutUrl;
+  let intercepted = false;
+  const relayCheckout = async route => {
     const request = route.request();
-    // A separate HTTP client receives the committed response. The browser
-    // keeps its original cart cookie because the response never reaches it.
-    const headers = await request.allHeaders();
-    delete headers["content-length"];
-    await fetch(request.url(), {
-      method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+    if (request.method() !== "POST") return route.fallback();
+    if (intercepted) return route.abort("connectionreset");
+    intercepted = true;
+    try {
+      // Forward the native submission from a separate client so the browser
+      // retains its cart and does not receive the confirmation cookies.
+      const headers = await request.allHeaders();
+      delete headers["content-length"];
+      if (!headers.cookie) {
+        const cookies = await recipient.context().cookies(deliveryCheckoutUrl);
+        headers.cookie = cookies.map(({ name, value }) => name + "=" + value).join("; ");
+      }
+      const response = await fetch(request.url(), {
+        method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+        signal: AbortSignal.timeout(20_000),
+      });
+      await response.body?.cancel();
+      relayFinished.resolve({
+        status: response.status,
+        actionResponse: response.headers.has("x-action-redirect"),
+        forwardedCookies: Boolean(headers.cookie),
+      });
+    } catch (error) {
+      relayFinished.resolve({ error: error.name });
+    } finally {
+      await route.abort("connectionreset");
+    }
+  };
+  await recipient.route(matchesCheckout, relayCheckout);
+  let deadline;
+  let relay;
+  try {
+    const timeout = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error("Checkout relay did not finish")), 25_000);
     });
-    await route.abort("connectionreset");
-  }, { times: 1 });
-  await recipient.getByRole("button", { name: /Confirmar pedido/ }).click();
-  await submitted;
+    [, relay] = await Promise.race([
+      Promise.all([
+        recipient.getByRole("button", { name: /Confirmar pedido/ }).click(),
+        relayFinished.promise,
+        submitted,
+      ]),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(deadline);
+    await recipient.unroute(matchesCheckout, relayCheckout);
+  }
+  console.log("CHECKOUT_RELAY", JSON.stringify(relay));
+  assert.ok(relay.status >= 200 && relay.status < 400, "Checkout relay must finish successfully");
   const committed = await read(admin.from("orders").select("id")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
   await recipient.goto(deliveryCheckoutUrl);
@@ -1259,7 +1409,7 @@ async function verifyProductionDeliveryLayout(browser) {
   }
 }
 
-const browser = await chromium.launch();
+const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
@@ -1295,10 +1445,8 @@ try {
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const evidenceName = verifyProductionDelivery ? "production-delivery-layout.json"
-    : verifyMerchants ? "merchant-layout.json"
-    : verifyOrders ? "order-layout.json"
-    : verifyPlans ? "commercial-plan-signup.json"
-    : verifyPromotions ? "commercial-promotion.json" : "commercial-signup.json";
+  const scenario = verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
+    : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
+  const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }

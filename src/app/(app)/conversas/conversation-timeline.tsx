@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
+import { subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { formatStoreDateTime } from "@/lib/store-date-time";
 import styles from "./conversations.module.css";
 
@@ -248,17 +249,17 @@ export function ConversationTimeline({
             external_message_id: typeof row.external_message_id === "string" || row.external_message_id === null ? row.external_message_id as string | null : message.external_message_id,
           } : message));
         },
-      )
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
-          setSyncState("live");
-          void catchUp();
-        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-          setSyncState("reconnecting");
-        } else if (status === "CLOSED") {
-          setSyncState("error");
-        }
-      });
+      );
+    subscribeRealtimeChannel(channel, (status) => {
+      if (status === "SUBSCRIBED") {
+        setSyncState("live");
+        void catchUp();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        setSyncState("reconnecting");
+      } else if (status === "CLOSED") {
+        setSyncState("error");
+      }
+    });
 
     const resume = () => {
       if (document.visibilityState === "visible") void catchUp();

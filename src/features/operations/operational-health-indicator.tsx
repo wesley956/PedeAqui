@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { recognizePrintedJobAction, retryPrintJobAction } from "@/features/printing/actions";
 import type { HealthSeverity, OperationalHealthIssue, OperationalHealthOrigin, OperationalHealthSnapshot } from "@/server/operations/operational-health-service";
 import { PRINTING_SAFETY_POLL_MS, readPrintingSafety, type PrintingSafetyUpdate } from "@/features/printing/printing-safety-poll";
@@ -69,12 +69,12 @@ export function OperationalHealthIndicator({ storeId, snapshot, canMonitorPrinti
     if (!scope) return;
     const supabase = createClient();
     const channel = supabase.channel(`global-health:${scope.storeId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: scope.filter }, () => undefined)
-      .subscribe((status) => {
-        if (status === "SUBSCRIBED") setConnection("connected");
-        else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) setConnection("degraded");
-        else setConnection("connecting");
-      });
+      .on("postgres_changes", { event: "*", schema: "public", table: "orders", filter: scope.filter }, () => undefined);
+    subscribeRealtimeChannel(channel, (status) => {
+      if (status === "SUBSCRIBED") setConnection("connected");
+      else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) setConnection("degraded");
+      else setConnection("connecting");
+    });
     const offline = () => setConnection("degraded");
     const online = () => setConnection("connecting");
     window.addEventListener("offline", offline);
