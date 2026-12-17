@@ -1445,6 +1445,36 @@ async function verifyProductionDeliveryLayout(browser) {
     const dispatch = operator.getByRole("region", { name: "Aguardando expedição" });
     await waitForOperatorControl(operator, dispatch.getByText("Pronta para expedição", { exact: false }), "Pronta para expedição");
     assert.equal((await orderState()).fulfillment_status, "pending");
+    await read(admin.from("orders").update({
+      created_at: new Date(Date.now() - 32 * 60_000).toISOString(),
+    }).match(scope).eq("id", order.id));
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      for (const [view, path] of [["movimento", "/movimento"], ["financeiro", "/financeiro"]]) {
+        await openFixturePage(operator, path);
+        await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+        for (const width of [320, 768, 1366]) {
+          await operator.setViewportSize({ width, height: 900 });
+          if (view === "movimento") {
+            const queue = operator.getByRole("region", { name: "Próximas ações" });
+            const card = queue.locator("article").filter({ hasText: "Cliente de Produção e Entregas" });
+            await waitForOperatorControl(operator, card.getByText("Urgente", { exact: true }), "Urgente");
+            assert.equal(await card.getByText(/^P[0-3]$/).count(), 0);
+            await operator.getByRole("group", { name: "Filtrar por equipe" })
+              .getByRole("button", { name: "Tudo", pressed: true }).waitFor();
+          } else {
+            await waitForOperatorControl(operator, operator.getByText("Datas no horário da unidade"), "Período financeiro");
+            const from = await operator.getByLabel("De", { exact: true }).inputValue();
+            const to = await operator.getByLabel("Até", { exact: true }).inputValue();
+            assert.match(from, /^\d{4}-\d{2}-\d{2}$/);
+            assert.match(to, /^\d{4}-\d{2}-\d{2}$/);
+          }
+          await measureLayout(operator, { theme, width, view });
+          await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-${view}.png` });
+        }
+      }
+    }
+    checks.movementAndFinanceLayout = true;
     console.log("PRODUCTION_DELIVERY_LAYOUT_OK", JSON.stringify({
       cases: checks.productionDeliveryLayouts.length,
       deliveryReadyOnlyAfterProduction: true,

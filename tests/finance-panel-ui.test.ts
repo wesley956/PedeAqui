@@ -14,6 +14,12 @@ describe("finance panel UI", () => {
     expect(page).toContain("o histórico anterior continua preservado");
     expect(page).toContain("Estornar liquidação manual");
   });
+  it("keeps unit dates without displaying the technical timezone identifier", () => {
+    expect(page).toContain("defaultValue={data.period.from}");
+    expect(page).toContain("defaultValue={data.period.to}");
+    expect(page).toContain("Datas no horário da unidade");
+    expect(page).not.toContain("{data.store.timezone}");
+  });
   it("adapts reports and actions to smaller screens", () => {
     expect(styles).toContain("@media(max-width:980px)");
     expect(styles).toContain("grid-template-columns:1fr");
