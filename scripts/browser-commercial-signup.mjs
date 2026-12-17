@@ -655,6 +655,50 @@ const expectedPlans = {
   generic_commerce: { essential: coreModules, professional: professionalModules, management: completeModules },
 };
 
+async function verifyTeamActions(owner, store) {
+  const organization_id = store.organization_id;
+  const { user_id: invited_by } = await read(admin.from("organization_members")
+    .select("user_id").eq("organization_id", organization_id).single());
+  const { id: role_id } = await read(admin.from("roles")
+    .select("id").eq("organization_id", organization_id).neq("key", "owner").limit(1).single());
+  const email = `equipe-${unique}@example.com`;
+  const name = "João da Silva";
+  const { user } = await read(admin.auth.admin.createUser({
+    email, email_confirm: true, user_metadata: { full_name: name },
+  }));
+  const member = await read(admin.from("organization_members")
+    .insert({ organization_id, role_id, user_id: user.id, status: "active" }).select("id").single());
+  const inviteEmail = `convite-${unique}@example.com`;
+  const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+  const invite = await read(admin.from("invitations").insert({
+    organization_id, role_id, invited_by, email: inviteEmail, token_hash: randomUUID(),
+    store_ids: [store.id], expires_at: expiry,
+  }).select("id").single());
+
+  await openFixturePage(owner, "/equipe");
+  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Equipe", level: 1 }), "Equipe");
+  const memberCard = owner.locator("article").filter({ hasText: name });
+  await memberCard.getByText(email, { exact: true }).waitFor();
+  const inviteCard = owner.locator("article").filter({ hasText: inviteEmail });
+  for (const [card, label] of [[memberCard, "Suspender acesso"], [inviteCard, "Cancelar convite"]]) {
+    const action = card.getByRole("button", { name: label, exact: true });
+    await action.waitFor({ state: "hidden" });
+    await card.locator("summary").press("Enter");
+    await action.click();
+    const dialog = owner.getByRole("dialog", { name: `${label}?` });
+    await dialog.getByRole("button", { name: "Voltar" }).click();
+    await dialog.waitFor({ state: "hidden" });
+  }
+  const savedMember = await read(admin.from("organization_members").select("status")
+    .eq("organization_id", organization_id).eq("id", member.id).single());
+  const savedInvite = await read(admin.from("invitations").select("expires_at")
+    .eq("organization_id", organization_id).eq("id", invite.id).single());
+  assert.equal(savedMember.status, "active");
+  assert.equal(Date.parse(savedInvite.expires_at), Date.parse(expiry));
+  checks.teamActions = { savedName: true, actionsMenu: true, confirmationDismissed: true };
+  console.log("TEAM_ACTIONS_OK", JSON.stringify(checks.teamActions));
+}
+
 async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
   const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
   try {
@@ -708,6 +752,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
     }
     checks.deniedPlanRoutes ??= {};
     checks.deniedPlanRoutes[`${fixture}:${entryPlanKey}`] = denied.map(([, path]) => path);
+    if (businessType === "restaurant" && planKey === "management") await verifyTeamActions(owner, store);
     return enabled;
   } finally {
     await owner.context().close();

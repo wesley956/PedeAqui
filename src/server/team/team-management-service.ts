@@ -6,12 +6,20 @@ import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS } from "@/server/access/permissions";
 
 const uuid = z.string().uuid();
+const teamIdentityBatchSize = 8;
+
+function readAccountName(metadata: Record<string, unknown>): string | null {
+  for (const value of [metadata.full_name, metadata.name, metadata.display_name, metadata.driver_name]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
+}
 
 export class TeamManagementService {
   static async load() {
     const context = await ModuleAccessService.requireWithOrganizationPermission("team", PERMISSIONS.TEAM_VIEW);
     const admin = createAdminClient();
-    const [members, storeRoles, roles, stores, invitations, authUsers] = await Promise.all([
+    const [members, storeRoles, roles, stores, invitations] = await Promise.all([
       admin.from("organization_members")
         .select("id,user_id,role_id,status,joined_at")
         .eq("organization_id", context.organizationId)
@@ -34,17 +42,29 @@ export class TeamManagementService {
         .eq("organization_id", context.organizationId)
         .order("created_at", { ascending: false })
         .limit(100),
-      admin.auth.admin.listUsers({ page: 1, perPage: 1000 }),
     ]);
 
     for (const result of [members, storeRoles, roles, stores, invitations]) {
       if (result.error) throw result.error;
     }
-    if (authUsers.error) throw authUsers.error;
 
     const roleById = new Map((roles.data ?? []).map((role) => [role.id, role]));
     const storeById = new Map((stores.data ?? []).map((store) => [store.id, store]));
-    const emailByUserId = new Map(authUsers.data.users.map((user) => [user.id, user.email ?? null]));
+    const memberRows = members.data ?? [];
+    const identities = new Map<string, { name: string | null; email: string | null }>();
+    for (let offset = 0; offset < memberRows.length; offset += teamIdentityBatchSize) {
+      const batch = memberRows.slice(offset, offset + teamIdentityBatchSize);
+      await Promise.all(batch.map(async (member) => {
+        const { data, error } = await admin.auth.admin.getUserById(member.user_id);
+        if (error && error.status !== 404) throw error;
+        if (data.user) {
+          identities.set(member.user_id, {
+            name: readAccountName(data.user.user_metadata),
+            email: data.user.email ?? null,
+          });
+        }
+      }));
+    }
     const assignmentsByUser = new Map<string, Array<{ roleId: string; storeId: string }>>();
     for (const assignment of storeRoles.data ?? []) {
       const current = assignmentsByUser.get(assignment.user_id) ?? [];
@@ -56,12 +76,14 @@ export class TeamManagementService {
     return {
       roles: (roles.data ?? []).filter((role) => role.key !== "owner"),
       stores: stores.data ?? [],
-      members: (members.data ?? []).map((member) => {
+      members: memberRows.map((member) => {
         const organizationRole = member.role_id ? roleById.get(member.role_id) : null;
         const assignments = assignmentsByUser.get(member.user_id) ?? [];
+        const identity = identities.get(member.user_id);
         return {
           id: member.id,
-          email: emailByUserId.get(member.user_id) ?? "Conta sem e-mail disponível",
+          name: identity?.name ?? null,
+          email: identity?.email ?? null,
           status: member.status,
           joinedAt: member.joined_at,
           roleNames: organizationRole
