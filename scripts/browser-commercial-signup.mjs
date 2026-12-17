@@ -693,6 +693,26 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
       }
     }
+    // Continue with the rest of the paid feature entry points. An included
+    // feature may require setup (such as a driver assignment), so this matrix
+    // checks its plan state above and verifies direct URL denial when excluded.
+    const otherModuleRoutes = [
+      ["conversations", "/conversas"], ["conversations", "/configuracoes/conversas"],
+      ["deliveries", "/entregas"], ["driver", "/entregador"], ["driver", "/configuracoes/entregadores"],
+      ["growth", "/crescimento"], ["cash", "/caixa"], ["cash", "/configuracoes/caixa"],
+      ["suppliers", "/fornecedores"], ["purchases", "/compras"], ["team", "/equipe"],
+      ["dining", "/configuracoes/salao"],
+    ];
+    const denied = [...restaurantRoutes, ...otherModuleRoutes]
+      .filter(([module, path]) => !expectedModules.includes(module) && !routes.some(([, checked]) => checked === path));
+    for (const [module, path] of denied) {
+      await Promise.all([
+        owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === module),
+        owner.goto(`${app}${path}`, { waitUntil: "domcontentloaded" }),
+      ]);
+    }
+    checks.deniedPlanRoutes ??= {};
+    checks.deniedPlanRoutes[`${fixture}:${entryPlanKey}`] = denied.map(([, path]) => path);
     return enabled;
   } finally {
     await owner.context().close();
@@ -935,20 +955,60 @@ async function verifyOrderJourney(browser) {
   const submitted = recipient.waitForEvent("requestfailed", {
     predicate: request => request.method() === "POST" && request.url() === deliveryCheckoutUrl,
   });
-  await recipient.route(url => url.href === deliveryCheckoutUrl, async route => {
-    if (route.request().method() !== "POST") return route.fallback();
+  const relayFinished = Promise.withResolvers();
+  const matchesCheckout = url => url.href === deliveryCheckoutUrl;
+  let intercepted = false;
+  const relayCheckout = async route => {
     const request = route.request();
-    // A separate HTTP client receives the committed response. The browser
-    // keeps its original cart cookie because the response never reaches it.
-    const headers = await request.allHeaders();
-    delete headers["content-length"];
-    await fetch(request.url(), {
-      method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+    if (request.method() !== "POST") return route.fallback();
+    if (intercepted) return route.abort("connectionreset");
+    intercepted = true;
+    try {
+      // Forward the native submission from a separate client so the browser
+      // retains its cart and does not receive the confirmation cookies.
+      const headers = await request.allHeaders();
+      delete headers["content-length"];
+      if (!headers.cookie) {
+        const cookies = await recipient.context().cookies(deliveryCheckoutUrl);
+        headers.cookie = cookies.map(({ name, value }) => name + "=" + value).join("; ");
+      }
+      const response = await fetch(request.url(), {
+        method: "POST", headers, body: request.postDataBuffer(), redirect: "manual",
+        signal: AbortSignal.timeout(20_000),
+      });
+      await response.body?.cancel();
+      relayFinished.resolve({
+        status: response.status,
+        actionResponse: response.headers.has("x-action-redirect"),
+        forwardedCookies: Boolean(headers.cookie),
+      });
+    } catch (error) {
+      relayFinished.resolve({ error: error.name });
+    } finally {
+      await route.abort("connectionreset");
+    }
+  };
+  await recipient.route(matchesCheckout, relayCheckout);
+  let deadline;
+  let relay;
+  try {
+    const timeout = new Promise((_, reject) => {
+      deadline = setTimeout(() => reject(new Error("Checkout relay did not finish")), 25_000);
     });
-    await route.abort("connectionreset");
-  }, { times: 1 });
-  await recipient.getByRole("button", { name: /Confirmar pedido/ }).click();
-  await submitted;
+    [, relay] = await Promise.race([
+      Promise.all([
+        recipient.getByRole("button", { name: /Confirmar pedido/ }).click(),
+        relayFinished.promise,
+        submitted,
+      ]),
+      timeout,
+    ]);
+  } finally {
+    clearTimeout(deadline);
+    await recipient.unroute(matchesCheckout, relayCheckout);
+  }
+  console.log("CHECKOUT_RELAY", JSON.stringify(relay));
+  assert.ok(relay.status >= 200 && relay.status < 400, "Checkout relay must finish successfully");
   const committed = await read(admin.from("orders").select("id")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("fulfillment_type", "delivery").single());
   await recipient.goto(deliveryCheckoutUrl);
