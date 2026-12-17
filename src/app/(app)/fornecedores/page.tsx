@@ -3,6 +3,7 @@ import { SemanticStatus } from "@/components/ui/status";
 import { SupplierService } from "@/server/purchases/supplier-service";
 import { SupplierCatalogForm, SupplierConfigForm, SupplierCreateForm } from "@/features/purchases/purchase-forms";
 import styles from "@/features/purchases/procurement.module.css";
+import fields from "@/components/ui/operation-fields.module.css";
 import { PageHeader } from "@/components/ui/page-header";
 
 function money(cents: number | string) { return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(Number(cents || 0) / 100); }
@@ -18,7 +19,10 @@ export default async function SuppliersPage() {
         {supplier.catalog.length ? <div className={styles.catalog}><strong>O que este fornecedor vende para você</strong>{supplier.catalog.map((row)=>{const item=data.inventory.find((candidate)=>candidate.id===row.inventory_item_id);return <div key={row.inventory_item_id} className={styles.catalogRow}><span>{item?.name??"Insumo"}{row.is_preferred?" · preferencial":""}</span><span className="muted">{row.purchase_unit_label} = {String(row.base_units_per_purchase_unit)} {item?.base_unit??""} · {money(row.last_unit_cost_cents)}</span></div>;})}</div>:<span className={styles.meta}>Nenhum insumo associado nesta unidade.</span>}
         {data.canManage ? <div className={styles.actions}><details><summary>Condições de compra</summary><div className={styles.actionBody}><SupplierConfigForm supplierId={supplier.id} active={config?.active??false} leadTimeDays={config?.lead_time_days??0} minimumOrderCents={config?.minimum_order_cents??0} notes={config?.notes??null}/></div></details>{config?.active ? <details><summary>Adicionar ou atualizar item</summary><div className={styles.actionBody}><SupplierCatalogForm supplierId={supplier.id} inventory={data.inventory}/></div></details>:null}</div>:null}
       </article>;})}</div>
-      {data.canManage ? <aside><article className={`card ${styles.card}`}><div><h2>Novo fornecedor</h2><p className="muted">Cadastre o fornecedor e depois informe as condições de compra desta unidade.</p></div><SupplierCreateForm/></article></aside>:null}
+      {data.canManage ? <aside><details className={`card ${styles.card} ${fields.disclosure}`}>
+        <summary>Novo fornecedor</summary>
+        <div className={fields.disclosureBody}><SupplierCreateForm /></div>
+      </details></aside>:null}
     </div>
   </section>;
 }

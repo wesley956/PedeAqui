@@ -1575,6 +1575,102 @@ async function verifyCashDining(browser) {
   }
 }
 
+async function verifyMerchantOperationsForms(browser) {
+  const { owner, store } = await signupFixture(browser, "management");
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const operator = await owner.context().newPage();
+  await owner.close();
+  const product = "Farinha da homologação";
+  const supplier = "Fornecedor da homologação";
+  const client = "Ágata de Teste";
+  const evidence = "artifacts/browser-homologation/merchant-operations-forms";
+  await mkdir(evidence, { recursive: true });
+  try {
+    await operator.setViewportSize({ width: 320, height: 844 });
+    await openFixturePage(operator, "/estoque");
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+    const newItem = operator.getByText("Novo insumo", { exact: true });
+    await waitForOperatorControl(operator, newItem, "Novo insumo");
+    const itemName = operator.getByLabel("Nome do insumo");
+    await itemName.waitFor({ state: "hidden" });
+    await newItem.press("Enter");
+    await itemName.fill(product);
+    const minimum = operator.getByLabel("ESTOQUE MÍNIMO", { exact: true });
+    const createItem = operator.getByRole("button", { name: "Criar insumo", exact: true });
+    await minimum.fill("um");
+    await createItem.press("Enter");
+    await operator.getByRole("alert").filter({ hasText: "Quantidade inválida" }).waitFor();
+    assert.equal(await itemName.inputValue(), product);
+    assert.equal(await minimum.inputValue(), "um");
+    await minimum.fill("1");
+    await createItem.press("Enter");
+    await operator.getByRole("status").filter({ hasText: "Insumo criado." }).waitFor();
+    const item = await read(admin.from("inventory_items").select("id").eq("organization_id", store.organization_id).eq("name", product).single());
+
+    await openFixturePage(operator, "/fornecedores");
+    const newSupplier = operator.getByText("Novo fornecedor", { exact: true });
+    await waitForOperatorControl(operator, newSupplier, "Novo fornecedor");
+    const supplierName = operator.getByLabel("Nome do fornecedor");
+    await supplierName.waitFor({ state: "hidden" });
+    await newSupplier.press("Enter");
+    await supplierName.fill(supplier);
+    await operator.getByRole("button", { name: "Criar fornecedor", exact: true }).press("Enter");
+    await operator.getByRole("status").filter({ hasText: "Fornecedor criado e habilitado" }).waitFor();
+    const supplierCard = operator.locator("article").filter({ hasText: supplier });
+    await supplierCard.getByText("Adicionar ou atualizar item", { exact: true }).press("Enter");
+    await supplierCard.getByRole("combobox", { name: /^Insumo/ }).selectOption(item.id);
+    await supplierCard.getByLabel("Unidade de compra", { exact: true }).fill("Caixa");
+    await supplierCard.getByLabel("Unidades-base por embalagem", { exact: true }).fill("4");
+    await supplierCard.getByLabel("Custo por embalagem (R$)", { exact: true }).fill("20,00");
+    await supplierCard.getByRole("button", { name: "Salvar item do catálogo", exact: true }).press("Enter");
+    await operator.getByRole("status").filter({ hasText: "Item do fornecedor salvo." }).waitFor();
+
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      await openFixturePage(operator, "/compras");
+      await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+      await waitForOperatorControl(operator, operator.getByLabel(`Quantidade de ${product}`), "Quantidade de compra");
+      for (const width of [320, 768, 1366]) {
+        await operator.setViewportSize({ width, height: 900 });
+        await measureLayout(operator, { theme, width, view: "compras" });
+        await operator.getByRole("button", { name: "Criar pedido de compra" }).click({ trial: true });
+        await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-compras.png` });
+      }
+    }
+    const quantity = operator.getByLabel(`Quantidade de ${product}`);
+    const cost = operator.getByLabel(`Custo de ${product}`);
+    const createPurchase = operator.getByRole("button", { name: "Criar pedido de compra" });
+    await quantity.fill("2");
+    await cost.fill("vinte");
+    await createPurchase.press("Enter");
+    await operator.getByRole("alert").filter({ hasText: "Informe um valor em reais" }).waitFor();
+    assert.equal(await quantity.inputValue(), "2");
+    assert.equal(await cost.inputValue(), "vinte");
+    await cost.fill("20,00");
+    await createPurchase.press("Enter");
+    await operator.getByRole("status").filter({ hasText: "Pedido de compra criado em rascunho." }).waitFor();
+    const order = await read(admin.from("purchase_orders").select("status").match(scope).single());
+    assert.equal(order.status, "draft");
+
+    await openFixturePage(operator, "/clientes");
+    await operator.getByText("Cadastrar cliente manualmente", { exact: true }).press("Enter");
+    await operator.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ }).fill(client);
+    await operator.getByLabel("Telefone", { exact: true }).fill("11955556789");
+    await operator.getByRole("button", { name: "Cadastrar cliente", exact: true }).press("Enter");
+    const row = operator.getByRole("link", { name: new RegExp(client) });
+    await row.waitFor();
+    await row.getByText("ÁD", { exact: true }).waitFor();
+    checks.inventoryProcurement = { inventoryCreated: true, supplierCatalogLinked: true, purchaseDraftCreated: true, customerNameAndInitials: true };
+    console.log("MERCHANT_OPERATIONS_FORMS_OK", JSON.stringify(checks.inventoryProcurement));
+  } finally {
+    await owner.context().close();
+  }
+}
+
 const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
@@ -1582,6 +1678,7 @@ const verifyOrders = process.argv.includes("--order-layout");
 const verifyMerchants = process.argv.includes("--merchant-layout");
 const verifyProductionDelivery = process.argv.includes("--production-delivery-layout");
 const verifyCashAndDining = process.argv.includes("--cash-dining");
+const verifyMerchantForms = process.argv.includes("--merchant-operations-forms");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -1608,13 +1705,15 @@ try {
     await verifyProductionDeliveryLayout(browser);
   } else if (verifyCashAndDining) {
     await verifyCashDining(browser);
+  } else if (verifyMerchantForms) {
+    await verifyMerchantOperationsForms(browser);
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const scenario = verifyCashAndDining ? "cash-dining" : verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
+  const scenario = verifyMerchantForms ? "merchant-operations-forms" : verifyCashAndDining ? "cash-dining" : verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
     : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
   const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
