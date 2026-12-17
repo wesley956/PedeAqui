@@ -27,6 +27,12 @@ function severityFor(order: OrderManagerRow, now: number): keyof typeof rank {
   return minutes >= 15 ? "P2" : "P3";
 }
 const rank = { P0: 0, P1: 1, P2: 2, P3: 3 } as const;
+const priorityLabels: Record<keyof typeof rank, string> = {
+  P0: "Ação imediata",
+  P1: "Urgente",
+  P2: "Atenção",
+  P3: "Em dia",
+};
 
 export function MovementMode({ storeId, initialOrders, workflowMode, manualDeliveryMode, paymentPolicy, healthIssues }: { storeId: string; initialOrders: OrderManagerRow[]; workflowMode: BoardWorkflowMode; manualDeliveryMode: boolean; paymentPolicy: PaymentCompletionPolicy | null; healthIssues: OperationalHealthIssue[] }) {
   const [query, setQuery] = useState("");
@@ -42,13 +48,13 @@ export function MovementMode({ storeId, initialOrders, workflowMode, manualDeliv
   return <div className={styles.mode}>
     <div className={styles.controls}>
       <Input label="Buscar pedido ou cliente" placeholder="Número ou nome" value={query} onChange={(event) => setQuery(event.target.value)} />
-      <div className={styles.profiles} aria-label="Filtrar por equipe">{([['all','Tudo'],['service','Atendimento'],['kitchen','Cozinha'],['dispatch','Expedição']] as const).map(([value,label]) => <button type="button" key={value} data-active={profile === value} onClick={() => setProfile(value)}>{label}</button>)}</div>
+      <div className={styles.profiles} role="group" aria-label="Filtrar por equipe">{([['all','Tudo'],['service','Atendimento'],['kitchen','Cozinha'],['dispatch','Expedição']] as const).map(([value,label]) => <button type="button" key={value} data-active={profile === value} aria-pressed={profile === value} onClick={() => setProfile(value)}>{label}</button>)}</div>
       <OperationalRealtimeBadge status={status} />
     </div>
-    {healthIssues.length ? <section className={styles.exceptions} aria-label="Falhas operacionais">{healthIssues.map((issue) => <article key={issue.id} data-severity={issue.severity}><span>{issue.severity}</span><div><strong>{issue.title}</strong><p>{issue.impact}</p></div><Link href={issue.area === "printing" ? "/configuracoes/impressoes" : "/configuracoes/pagamentos"}>Resolver</Link></article>)}</section> : null}
+    {healthIssues.length ? <section className={styles.exceptions} aria-label="Falhas operacionais">{healthIssues.map((issue) => <article key={issue.id} data-severity={issue.severity}><span>{priorityLabels[issue.severity]}</span><div><strong>{issue.title}</strong><p>{issue.impact}</p></div><Link href={issue.area === "printing" ? "/configuracoes/impressoes" : "/configuracoes/pagamentos"}>Resolver</Link></article>)}</section> : null}
     <section className={styles.queue} aria-label="Próximas ações">
       {tasks.map(({ order, action, severity, profile: taskProfile }) => action ? <article key={order.id} data-severity={severity}>
-        <div className={styles.priority}><strong>{severity}</strong><span>{elapsedLabel(order.created_at, now)}</span></div>
+        <div className={styles.priority}><strong>{priorityLabels[severity]}</strong><span>{elapsedLabel(order.created_at, now)}</span></div>
         <div className={styles.identity}><span>Pedido #{order.display_number} · {taskProfile === "service" ? "Atendimento" : taskProfile === "kitchen" ? "Cozinha" : "Expedição"}</span><strong>{order.customer_name_snapshot || "Cliente"}</strong><small>{order.fulfillment_type === "delivery" ? "Entrega" : order.fulfillment_type === "pickup" ? "Retirada" : "Salão"}</small></div>
         <div className={styles.primary}><OrderActionForm orderId={order.id} intent={action.intent} label={action.label} tone={action.tone} confirmPayment={action.confirmPayment} /><Link href={`/pedidos/${order.id}`}>Ver detalhes</Link></div>
       </article> : null)}
