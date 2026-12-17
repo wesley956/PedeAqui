@@ -19,6 +19,9 @@ describe("movement mode #885", () => {
     expect(mode).toContain("rank[a.severity] - rank[b.severity]");
     expect(mode.match(/<OrderActionForm/g)).toHaveLength(1);
     expect(mode).toContain("Ver detalhes");
+    expect(mode).toContain('P1: "Urgente"');
+    expect(mode).toContain("{priorityLabels[severity]}");
+    expect(mode).toContain("aria-pressed={profile === value}");
   });
 
   it("updates incrementally and supports role-oriented filters", () => {
