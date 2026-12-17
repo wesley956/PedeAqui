@@ -517,13 +517,14 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   try {
     await openFixturePage(paymentBoard, "/pedidos");
     if (useWebKit) {
-      // The mobile board can show the server-rendered button before React has
-      // attached its handlers. Open its local search before the payment action.
-      const mobileOrders = paymentBoard.getByRole("region", { name: "Pedidos ativos" });
-      await mobileOrders.getByRole("button", { name: "Buscar pedido", exact: true }).tap();
-      await mobileOrders.getByRole("searchbox", { name: "Buscar pedido" }).waitFor();
-      await mobileOrders.getByRole("button", { name: "Fechar busca", exact: true }).tap();
-      await mobileOrders.getByRole("searchbox", { name: "Buscar pedido" }).waitFor({ state: "hidden" });
+      // Confirm React has attached its handlers through a local view change.
+      const views = paymentBoard.getByRole("group", { name: "Visualização dos pedidos" });
+      const list = views.getByRole("button", { name: "Lista", exact: true });
+      const queue = views.getByRole("button", { name: "Fila", exact: true });
+      await list.click();
+      await views.getByRole("button", { name: "Lista", exact: true, pressed: true }).waitFor();
+      await queue.click();
+      await views.getByRole("button", { name: "Fila", exact: true, pressed: true }).waitFor();
     }
     const posts = [];
     const boardPath = new URL(paymentBoard.url()).pathname;
