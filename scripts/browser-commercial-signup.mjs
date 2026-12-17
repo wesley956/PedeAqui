@@ -175,7 +175,10 @@ function observeTransitions(operator, store, order, transitions) {
   const orderState = () => read(admin.from("orders").select("order_status,production_status,fulfillment_status,payment_status")
     .eq("organization_id", store.organization_id).eq("store_id", store.id).eq("id", order.id).single());
   async function advance(label, field, expected) {
-    const button = operator.getByRole("button", { name: label, exact: true });
+    const orderForms = operator.locator("form").filter({
+      has: operator.locator(`input[name="orderId"][value="${order.id}"]`),
+    });
+    const button = orderForms.getByRole("button", { name: label, exact: true });
     await waitForOperatorControl(operator, button, label);
     await button.click();
     let state;
@@ -509,8 +512,15 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   await openFixturePage(operator, detailPath);
   await advance("Cliente retirou", "fulfillment_status", "picked_up_by_customer");
 
-  await openFixturePage(operator, "/pedidos");
-  await advance("Marcar pago", "payment_status", "paid");
+  // Use a separate board tab so the preceding detail action finishes on its own page.
+  const paymentBoard = await operator.context().newPage();
+  try {
+    await openFixturePage(paymentBoard, "/pedidos");
+    const payment = observeTransitions(paymentBoard, store, order, name === "Cliente Homologação" ? "pickupTransitions" : "cardPickupTransitions");
+    await payment.advance("Marcar pago", "payment_status", "paid");
+  } finally {
+    await paymentBoard.close();
+  }
   await openFixturePage(operator, detailPath);
   await advance("Concluir pedido", "order_status", "completed");
   await openFixturePage(operator, "/pedidos/historico");
