@@ -26,3 +26,11 @@ export function occupiedMinutes(openedAt: string | null, nowMs = Date.now()) {
   if (!Number.isFinite(opened) || opened > nowMs) return 0;
   return Math.floor((nowMs - opened) / 60_000);
 }
+
+export function formatOccupiedDuration(openedAt: string | null, nowMs = Date.now()) {
+  const elapsed = occupiedMinutes(openedAt, nowMs);
+  const days = Math.floor(elapsed / 1_440);
+  const hours = Math.floor((elapsed % 1_440) / 60);
+  const minutes = elapsed % 60;
+  return [days > 0 ? days + " d" : "", hours > 0 ? hours + " h" : "", minutes > 0 || elapsed === 0 ? minutes + " min" : ""].filter(Boolean).join(" ");
+}

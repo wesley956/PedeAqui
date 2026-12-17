@@ -1409,12 +1409,103 @@ async function verifyProductionDeliveryLayout(browser) {
   }
 }
 
+async function verifyCashDining(browser) {
+  const { owner, store } = await signupFixture(browser, "management");
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const operator = await owner.context().newPage();
+  await owner.close();
+  try {
+    const cashRegister = await read(admin.from("cash_registers").insert({
+      ...scope, code: "test", name: "Caixa fictício",
+    }).select("id").single());
+    const tables = await read(admin.from("tables").insert([
+      { ...scope, code: "free", name: "Mesa livre", status: "available" },
+      { ...scope, code: "reserved", name: "Mesa reservada", status: "reserved" },
+      { ...scope, code: "cleaning", name: "Mesa em limpeza", status: "cleaning" },
+      { ...scope, code: "settling", name: "Mesa com conta", status: "occupied" },
+    ]).select("id,code,status"));
+    const openedAt = new Date(Date.now() - (26 * 60 + 16) * 60_000).toISOString();
+    await read(admin.from("tabs").insert({
+      ...scope, table_id: tables.find(table => table.code === "settling").id,
+      display_number: 1, status: "settling", opened_at: openedAt, settling_at: new Date().toISOString(),
+    }));
+    await operator.setViewportSize({ width: 320, height: 844 });
+    await openFixturePage(operator, "/caixa");
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+    const openCash = operator.getByRole("button", { name: "Abrir caixa", exact: true });
+    await waitForOperatorControl(operator, openCash, "Abrir caixa");
+    const registerSelect = operator.locator('select[name="cashRegisterId"]');
+    await registerSelect.selectOption(cashRegister.id);
+    await operator.getByLabel("SALDO INICIAL").fill("50,00");
+    const openResult = operator.waitForURL(url => url.pathname === "/caixa"
+      && (url.searchParams.has("ok") || url.searchParams.has("error")));
+    try {
+      await Promise.all([openResult, openCash.press("Enter")]);
+    } catch (error) {
+      console.log("CASH_OPEN_STATE", JSON.stringify({
+        matchesCashPage: new URL(operator.url()).pathname === "/caixa",
+        registerSelected: await registerSelect.inputValue().catch(() => null) === cashRegister.id,
+        alerts: await operator.getByRole("alert").allTextContents(),
+      }));
+      throw error;
+    }
+    const openError = new URL(operator.url()).searchParams.get("error");
+    assert.equal(openError, null, openError ?? undefined);
+    await waitForOperatorControl(operator, operator.getByRole("heading", { name: "Fechar e conferir" }), "Fechar e conferir");
+    const shift = () => read(admin.from("cash_sessions").select("status,counted_cash_cents,difference_cents")
+      .match(scope).eq("cash_register_id", cashRegister.id).single());
+    assert.equal((await shift()).status, "open");
+    await operator.getByLabel("Dinheiro contado").fill("50,00");
+    const close = operator.getByRole("button", { name: "Conferir e fechar turno", exact: true });
+    await close.press("Enter");
+    const dialog = operator.getByRole("dialog", { name: "Conferir e fechar turno?" });
+    await dialog.getByRole("button", { name: "Voltar", exact: true }).press("Enter");
+    await dialog.waitFor({ state: "hidden" });
+    assert.equal((await shift()).status, "open");
+    await close.press("Enter");
+    await dialog.getByRole("button", { name: "Confirmar fechamento" }).press("Enter");
+    await operator.getByRole("heading", { name: "Abrir turno", exact: true }).waitFor();
+    assert.deepEqual(await shift(), { status: "closed", counted_cash_cents: 5000, difference_cents: 0 });
+
+    const evidence = "artifacts/browser-homologation/cash-dining";
+    await mkdir(evidence, { recursive: true });
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      await openFixturePage(operator, "/salao");
+      await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+      const summary = operator.locator('[aria-label="Resumo do salão"]');
+      await summary.getByText("1 livre", { exact: true }).waitFor();
+      await summary.getByText("0 em atendimento", { exact: true }).waitFor();
+      await summary.getByText("1 aguardando fechamento", { exact: true }).waitFor();
+      const settlement = operator.getByRole("link", { name: /Mesa com conta/ });
+      await settlement.getByText("Conta solicitada").waitFor();
+      await settlement.getByText(/^1 d 2 h/).waitFor();
+      for (const width of [320, 768, 1366]) {
+        await operator.setViewportSize({ width, height: 900 });
+        await measureLayout(operator, { theme, width, view: "salao" });
+        await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-salao.png` });
+      }
+    }
+    assert.deepEqual(await read(admin.from("tables").select("id,code,status").match(scope).order("code")),
+      tables.toSorted((a, b) => a.code.localeCompare(b.code)));
+    checks.cashDining = { cashClosureByKeyboard: true, cancelKeepsShiftOpen: true, diningCountsAndElapsedTime: true };
+    console.log("CASH_DINING_OK", JSON.stringify(checks.cashDining));
+  } finally {
+    await owner.context().close();
+  }
+}
+
 const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
 const verifyMerchants = process.argv.includes("--merchant-layout");
 const verifyProductionDelivery = process.argv.includes("--production-delivery-layout");
+const verifyCashAndDining = process.argv.includes("--cash-dining");
 try {
   if (verifyPlans) {
     checks.planEntitlements = {};
@@ -1439,13 +1530,15 @@ try {
     await verifyMerchantLayout(browser);
   } else if (verifyProductionDelivery) {
     await verifyProductionDeliveryLayout(browser);
+  } else if (verifyCashAndDining) {
+    await verifyCashDining(browser);
   } else {
     await verifyOrderJourney(browser);
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const scenario = verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
+  const scenario = verifyCashAndDining ? "cash-dining" : verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
     : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
   const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
