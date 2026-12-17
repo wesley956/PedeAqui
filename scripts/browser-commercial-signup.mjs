@@ -517,14 +517,9 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   try {
     await openFixturePage(paymentBoard, "/pedidos");
     if (useWebKit) {
-      // Confirm React has attached its handlers through a local view change.
-      const views = paymentBoard.getByRole("group", { name: "Visualização dos pedidos" });
-      const list = views.getByRole("button", { name: "Lista", exact: true });
-      const queue = views.getByRole("button", { name: "Fila", exact: true });
-      await list.click();
-      await views.getByRole("button", { name: "Lista", exact: true, pressed: true }).waitFor();
-      await queue.click();
-      await views.getByRole("button", { name: "Fila", exact: true, pressed: true }).waitFor();
+      // Realtime status changes only after the board client has mounted.
+      await paymentBoard.locator('.operational-realtime-status[data-status]:not([data-status="connecting"])')
+        .first().waitFor({ state: "attached" });
     }
     const posts = [];
     const boardPath = new URL(paymentBoard.url()).pathname;
