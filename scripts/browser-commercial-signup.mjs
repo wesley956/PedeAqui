@@ -1225,7 +1225,7 @@ async function verifyCashDining(browser) {
       await openFixturePage(operator, "/salao");
       await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
       const summary = operator.locator('[aria-label="Resumo do salão"]');
-      await summary.getByText("1 livres", { exact: true }).waitFor();
+      await summary.getByText("1 livre", { exact: true }).waitFor();
       await summary.getByText("0 em atendimento", { exact: true }).waitFor();
       await summary.getByText("1 aguardando fechamento", { exact: true }).waitFor();
       const settlement = operator.getByRole("link", { name: /Mesa com conta/ });

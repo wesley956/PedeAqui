@@ -17,7 +17,7 @@ export default async function DiningPage() {
     <PageHeader title="Salão e mesas" description="Veja quais mesas estão livres, em atendimento ou esperando o fechamento da conta." actions={<Link href="/configuracoes/salao" className={styles.secondary}>Configurar salão</Link>} />
 
     <div className={styles.diningSummary} aria-label="Resumo do salão">
-      <span><strong>{available.length}</strong> livres</span>
+      <span><strong>{available.length}</strong> {available.length === 1 ? "livre" : "livres"}</span>
       <span><strong>{active.length - settling.length}</strong> em atendimento</span>
       <span data-attention={settling.length > 0 ? "true" : undefined}><strong>{settling.length}</strong> aguardando fechamento</span>
     </div>
@@ -32,10 +32,10 @@ export default async function DiningPage() {
             <strong className={styles.tableName}>{table.name}</strong>
             <span className={styles.status} data-table-status={visualStatus}>{isSettling ? "Conta solicitada" : statusLabel[table.status] ?? table.status}</span>
           </div>
-          <div className={styles.tableMeta}>{table.area || `${table.capacity} lugar(es)`}</div>
+          <div className={styles.tableMeta}>{table.area || `${table.capacity} ${table.capacity === 1 ? "lugar" : "lugares"}`}</div>
           {tab ? <>
             <div className={styles.metric}>{money(table.due_cents)}</div>
-            <div className={styles.sessionMeta}><span>{tab.guest_count} pessoa(s)</span><span>{formatOccupiedDuration(tab.opened_at)}</span></div>
+            <div className={styles.sessionMeta}><span>{tab.guest_count} {tab.guest_count === 1 ? "pessoa" : "pessoas"}</span><span>{formatOccupiedDuration(tab.opened_at)}</span></div>
             <div className={styles.muted}>Comanda #{tab.display_number}</div>
           </> : table.status === "available" ? <div className={styles.freeState}>Toque para iniciar atendimento</div> : null}
         </Link>;
