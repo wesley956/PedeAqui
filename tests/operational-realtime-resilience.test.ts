@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { applyOperationalRowEvent } from "@/features/operations/use-operational-realtime";
+import { subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 
 type Row = { id: string; created_at: string; order_status: string; value: number };
 const active = (row: Row) => row.order_status !== "completed";
@@ -17,6 +19,15 @@ describe("realtime operacional resiliente", () => {
 
   it("remove da fila quando o pedido deixa de ser operacional", () => {
     expect(applyOperationalRowEvent([row("a", 1)], "UPDATE", row("a", 2, "completed"), active)).toEqual([]);
+  });
+
+  it("ativa o caminho degradado quando o navegador recusa o WebSocket antes de assinar", () => {
+    const browserError = new Error("WebSocket not available: The operation is insecure.");
+    const subscribe = vi.fn(() => { throw browserError; });
+    const onStatus = vi.fn();
+    subscribeRealtimeChannel({ subscribe } as unknown as RealtimeChannel, onStatus);
+    expect(onStatus).toHaveBeenCalledOnce();
+    expect(onStatus).toHaveBeenCalledWith("CHANNEL_ERROR", browserError);
   });
 
   it("possui reconciliação periódica, fallback e estados visíveis", () => {
