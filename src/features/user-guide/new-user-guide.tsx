@@ -21,6 +21,7 @@ export function NewUserGuide({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const isPdvSale = pathname === "/pdv";
   const searchParams = useSearchParams();
   const [open, setOpen] = useState(autoOpen);
   const [runtimeStatus, setRuntimeStatus] = useState<UserGuideStatus>(initialStatus);
@@ -105,7 +106,7 @@ export function NewUserGuide({
 
   return (
     <>
-      {!allDone ? <button className={styles.trigger} type="button" onClick={reopen} aria-label="Abrir assistente do PedeAqui">
+      {!allDone && !isPdvSale ? <button className={styles.trigger} type="button" onClick={reopen} aria-label="Abrir assistente do PedeAqui">
         <span className={styles.triggerIcon} aria-hidden>{allDone ? "✓" : "?"}</span>
         <span className={styles.triggerText}>
           <strong>{isSetupChecklist ? "Configuração" : "Guia"}</strong>
