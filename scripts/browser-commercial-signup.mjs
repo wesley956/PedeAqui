@@ -619,6 +619,26 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
       }
     }
+    // Continue with the rest of the paid feature entry points. An included
+    // feature may require setup (such as a driver assignment), so this matrix
+    // checks its plan state above and verifies direct URL denial when excluded.
+    const otherModuleRoutes = [
+      ["conversations", "/conversas"], ["conversations", "/configuracoes/conversas"],
+      ["deliveries", "/entregas"], ["driver", "/entregador"], ["driver", "/configuracoes/entregadores"],
+      ["growth", "/crescimento"], ["cash", "/caixa"], ["cash", "/configuracoes/caixa"],
+      ["suppliers", "/fornecedores"], ["purchases", "/compras"], ["team", "/equipe"],
+      ["dining", "/configuracoes/salao"],
+    ];
+    const denied = [...restaurantRoutes, ...otherModuleRoutes]
+      .filter(([module, path]) => !expectedModules.includes(module) && !routes.some(([, checked]) => checked === path));
+    for (const [module, path] of denied) {
+      await Promise.all([
+        owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === module),
+        owner.goto(`${app}${path}`, { waitUntil: "domcontentloaded" }),
+      ]);
+    }
+    checks.deniedPlanRoutes ??= {};
+    checks.deniedPlanRoutes[`${fixture}:${entryPlanKey}`] = denied.map(([, path]) => path);
     return enabled;
   } finally {
     await owner.context().close();
