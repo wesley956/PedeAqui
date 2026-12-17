@@ -114,7 +114,7 @@ describe("#1017 shared dispatch and persistence contracts", () => {
   const worker = read("src/server/conversations/order-notification-worker.ts");
   const greeting = read("src/server/conversations/greeting-service.ts");
   const page = read("src/app/(app)/configuracoes/conversas/page.tsx");
-  const migration = read("supabase/sql/209_whatsapp_order_workflow_sync.sql");
+  const migration = read("supabase/sql/209_whatsapp_order_workflow_sync.sql").replace(/\r\n/g, "\n");
 
   it("uses the same visibility resolver in notifications and bot tracking", () => {
     expect(worker).toContain("resolveNotificationWorkflowVisibility");

@@ -13,6 +13,13 @@ import {
   shouldIncludeOrderTrackingLink,
   type OrderNotificationType,
 } from "@/server/conversations/order-notification-model";
+import {
+  createOrderNotificationOperationalCounters,
+  recordOrderNotificationOperationalOutcome,
+  type OrderNotificationDispatchMode,
+  type OrderNotificationOperationalCounters,
+  type OrderNotificationOutcomeStatus,
+} from "@/server/conversations/order-notification-cost-observability";
 import { normalizeOrderNotificationCustomTemplates } from "@/server/conversations/order-notification-template";
 import { resolveOrderRecipient } from "@/server/conversations/order-recipient-resolver";
 import {
@@ -80,7 +87,8 @@ function capabilityErrorCode(capability: WhatsAppAutomationCapability) {
 async function finish(input: {
   notificationId: string;
   workerId: string;
-  status: "sent" | "failed" | "skipped";
+  status: OrderNotificationOutcomeStatus;
+  dispatchMode?: OrderNotificationDispatchMode;
   messageId?: string | null;
   errorCode?: string | null;
   errorMessage?: string | null;
@@ -97,6 +105,7 @@ async function finish(input: {
     p_retry_after_seconds: input.retryAfterSeconds ?? null,
   });
   if (error) throw error;
+  return { status: input.status, dispatchMode: input.dispatchMode, reasonCode: input.errorCode };
 }
 
 async function claimWorkflowCheckpoint(input: {
@@ -117,14 +126,13 @@ async function claimWorkflowCheckpoint(input: {
 async function processOne(job: QueueRow, workerId: string) {
   const admin = createAdminClient();
   if (!job.domain_event_id) {
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
       errorCode: "authoritative_event_missing",
       errorMessage: "Evento autoritativo ausente; notificação não enviada.",
     });
-    return "skipped" as const;
   }
 
   const { data: order, error: orderError } = await admin.from("orders")
@@ -135,8 +143,7 @@ async function processOne(job: QueueRow, workerId: string) {
     .maybeSingle();
   if (orderError) throw orderError;
   if (!order) {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "order_missing", errorMessage: "Pedido não está mais disponível." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "order_missing", errorMessage: "Pedido não está mais disponível." });
   }
 
   const [settingsResult, storeResult, contextResult, structural] = await Promise.all([
@@ -158,8 +165,7 @@ async function processOne(job: QueueRow, workerId: string) {
   const context = contextResult.data;
 
   if (!settings) {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "notification_disabled", errorMessage: "Automações do WhatsApp não estão configuradas para esta unidade." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "notification_disabled", errorMessage: "Automações do WhatsApp não estão configuradas para esta unidade." });
   }
 
   const preferences = {
@@ -191,7 +197,7 @@ async function processOne(job: QueueRow, workerId: string) {
 
   if (!automationCanDispatch(capability)) {
     if (capability.state === "suspended_channel" && settings.connection_status === "temporarily_unavailable") {
-      await finish({
+      return await finish({
         notificationId: job.id,
         workerId,
         status: "failed",
@@ -199,34 +205,28 @@ async function processOne(job: QueueRow, workerId: string) {
         errorMessage: capability.reason ?? "O WhatsApp está temporariamente indisponível.",
         retryAfterSeconds: retryDelaySeconds(job.attempts),
       });
-      return "failed" as const;
     }
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
       errorCode: capabilityErrorCode(capability),
       errorMessage: capability.reason ?? "Notificação desativada para esta unidade.",
     });
-    return "skipped" as const;
   }
 
   if (job.notification_type === "order_canceled") {
     if (order.order_status !== "canceled") {
-      await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "cancel_state_mismatch", errorMessage: "O cancelamento autoritativo não corresponde ao estado atual do pedido." });
-      return "skipped" as const;
+      return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "cancel_state_mismatch", errorMessage: "O cancelamento autoritativo não corresponde ao estado atual do pedido." });
     }
   } else if (order.order_status === "canceled" || order.order_status === "rejected") {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "order_terminal_problem", errorMessage: "Pedido cancelado ou rejeitado antes do envio." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "order_terminal_problem", errorMessage: "Pedido cancelado ou rejeitado antes do envio." });
   }
   if ((job.notification_type === "pickup_ready" || job.notification_type === "pickup_completed") && order.fulfillment_type !== "pickup") {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "not_pickup", errorMessage: "Notificação não se aplica à modalidade do pedido." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "not_pickup", errorMessage: "Notificação não se aplica à modalidade do pedido." });
   }
   if ((job.notification_type === "out_for_delivery" || job.notification_type === "delivered") && order.fulfillment_type !== "delivery") {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "not_delivery", errorMessage: "Notificação não se aplica à modalidade do pedido." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "not_delivery", errorMessage: "Notificação não se aplica à modalidade do pedido." });
   }
   const workflowVisibility = resolveNotificationWorkflowVisibility({
     type: job.notification_type,
@@ -234,14 +234,13 @@ async function processOne(job: QueueRow, workerId: string) {
     settings: structural.workflowSettings,
   });
   if (!workflowVisibility.eligible || !workflowVisibility.checkpoint) {
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
       errorCode: "workflow_stage_hidden",
       errorMessage: "A etapa está oculta no fluxo de pedidos da unidade.",
     });
-    return "skipped" as const;
   }
 
   const recipient = await resolveOrderRecipient({
@@ -250,7 +249,7 @@ async function processOne(job: QueueRow, workerId: string) {
     customerPhoneSnapshot: order.customer_phone_snapshot,
   });
   if (!recipient.ok) {
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
@@ -259,30 +258,24 @@ async function processOne(job: QueueRow, workerId: string) {
         ? "Telefone do cliente diverge do snapshot seguro do pedido; envio bloqueado para evitar destinatário incorreto."
         : "Cliente sem telefone utilizável para WhatsApp.",
     });
-    return "skipped" as const;
   }
 
   if (!store?.name || !store.slug || store.status !== "active") {
-    await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "store_unavailable", errorMessage: "Unidade indisponível para montar a mensagem.", retryAfterSeconds: retryDelaySeconds(job.attempts) });
-    return "failed" as const;
+    return await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "store_unavailable", errorMessage: "Unidade indisponível para montar a mensagem.", retryAfterSeconds: retryDelaySeconds(job.attempts) });
   }
   if (!context?.tracking_access_token) {
-    await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "tracking_context_missing", errorMessage: "Contexto seguro do acompanhamento ainda não está disponível.", retryAfterSeconds: retryDelaySeconds(job.attempts) });
-    return "failed" as const;
+    return await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "tracking_context_missing", errorMessage: "Contexto seguro do acompanhamento ainda não está disponível.", retryAfterSeconds: retryDelaySeconds(job.attempts) });
   }
   if (!settings.whatsapp_phone_number_id || !settings.access_token_secret_ref) {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "whatsapp_not_configured", errorMessage: "A conexão do WhatsApp precisa ser revisada. O pedido continua normalmente." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "whatsapp_not_configured", errorMessage: "A conexão do WhatsApp precisa ser revisada. O pedido continua normalmente." });
   }
 
   const appUrl = process.env.APP_URL;
   if (!await WhatsAppAutomationHoursService.canSend({ organizationId: job.organization_id, storeId: job.store_id })) {
-    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "outside_open_hours", errorMessage: "Envio automático silenciado porque o restaurante está fechado ou pausado." });
-    return "skipped" as const;
+    return await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "outside_open_hours", errorMessage: "Envio automático silenciado porque o restaurante está fechado ou pausado." });
   }
   if (!appUrl) {
-    await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "app_url_missing", errorMessage: "Endereço público do PedeAqui não configurado.", retryAfterSeconds: 1800 });
-    return "failed" as const;
+    return await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "app_url_missing", errorMessage: "Endereço público do PedeAqui não configurado.", retryAfterSeconds: 1800 });
   }
 
   const summary = await OrderNotificationSummaryService.load({
@@ -354,14 +347,13 @@ async function processOne(job: QueueRow, workerId: string) {
   }
 
   if (!canSendFreeForm && !templateName) {
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
       errorCode: "template_required",
       errorMessage: "Aviso não enviado porque a Meta exige um modelo aprovado fora da janela de atendimento.",
     });
-    return "skipped" as const;
   }
 
   const checkpointClaimed = await claimWorkflowCheckpoint({
@@ -370,14 +362,13 @@ async function processOne(job: QueueRow, workerId: string) {
     checkpoint: workflowVisibility.checkpoint,
   });
   if (!checkpointClaimed) {
-    await finish({
+    return await finish({
       notificationId: job.id,
       workerId,
       status: "skipped",
       errorCode: "workflow_checkpoint_duplicate",
       errorMessage: "Outro evento já comunicou este checkpoint visível do pedido.",
     });
-    return "skipped" as const;
   }
 
   const { data: pending, error: pendingError } = await admin.rpc("conversation_create_outbound_internal", {
@@ -397,8 +388,7 @@ async function processOne(job: QueueRow, workerId: string) {
   if (!pending?.id) throw new Error("Outbound message was not prepared");
 
   if (["sent", "delivered", "read"].includes(String(pending.delivery_status))) {
-    await finish({ notificationId: job.id, workerId, status: "sent", messageId: pending.id });
-    return "sent" as const;
+    return await finish({ notificationId: job.id, workerId, status: "sent", messageId: pending.id, dispatchMode: "existing" });
   }
 
   try {
@@ -420,8 +410,13 @@ async function processOne(job: QueueRow, workerId: string) {
       p_error_message: null,
     });
     if (markError) throw markError;
-    await finish({ notificationId: job.id, workerId, status: "sent", messageId: pending.id });
-    return "sent" as const;
+    return await finish({
+      notificationId: job.id,
+      workerId,
+      status: "sent",
+      messageId: pending.id,
+      dispatchMode: canSendFreeForm ? "freeform" : "template",
+    });
   } catch (error) {
     const safe = safeError(error);
     await admin.rpc("conversation_mark_outbound_result_internal", {
@@ -448,7 +443,10 @@ async function processOne(job: QueueRow, workerId: string) {
       orderId: job.order_id,
       notificationType: job.notification_type,
     });
-    return retryable ? "failed" as const : "skipped" as const;
+    return {
+      status: retryable ? "failed" as const : "skipped" as const,
+      reasonCode: "provider_non_retryable",
+    };
   }
 }
 
@@ -472,16 +470,20 @@ export async function runOrderWhatsAppNotificationWorker(options?: { workerId?: 
 
   const jobs = (data ?? []) as QueueRow[];
   const result = { claimed: jobs.length, sent: 0, failed: 0, skipped: 0 };
-  const stores = new Map<string, { organizationId: string; storeId: string; claimed: number; sent: number; failed: number; skipped: number }>();
+  const stores = new Map<string, { organizationId: string; storeId: string; counts: OrderNotificationOperationalCounters }>();
   for (const job of jobs) {
     const key = `${job.organization_id}:${job.store_id}`;
-    const store = stores.get(key) ?? { organizationId: job.organization_id, storeId: job.store_id, claimed: 0, sent: 0, failed: 0, skipped: 0 };
-    store.claimed += 1;
+    const store = stores.get(key) ?? {
+      organizationId: job.organization_id,
+      storeId: job.store_id,
+      counts: createOrderNotificationOperationalCounters(),
+    };
+    store.counts.claimed += 1;
     stores.set(key, store);
     try {
-      const status = await processOne(job, workerId);
-      result[status] += 1;
-      store[status] += 1;
+      const outcome = await processOne(job, workerId);
+      result[outcome.status] += 1;
+      recordOrderNotificationOperationalOutcome(store.counts, outcome);
     } catch (error) {
       const safe = safeError(error);
       try {
@@ -497,17 +499,17 @@ export async function runOrderWhatsAppNotificationWorker(options?: { workerId?: 
         notificationType: job.notification_type,
       });
       result.failed += 1;
-      store.failed += 1;
+      store.counts.failed += 1;
     }
   }
   await Promise.all([...stores.values()].map((store) => recordGrowthOperationalEvent({
     organizationId: store.organizationId,
     storeId: store.storeId,
     eventType: "order.notification",
-    outcome: store.failed > 0 ? (store.sent > 0 ? "partial" : "failed") : store.skipped > 0 && store.sent === 0 ? "blocked" : "success",
-    reasonCode: store.failed > 0 ? "notification_failures" : store.skipped > 0 ? "workflow_or_capability_suppressed" : null,
+    outcome: store.counts.failed > 0 ? (store.counts.sent > 0 ? "partial" : "failed") : store.counts.skipped > 0 && store.counts.sent === 0 ? "blocked" : "success",
+    reasonCode: store.counts.failed > 0 ? "notification_failures" : store.counts.skipped > 0 ? "workflow_or_capability_suppressed" : null,
     source: options?.orderId ? "order_notification_targeted_worker" : "order_notification_worker",
-    counts: { claimed: store.claimed, sent: store.sent, failed: store.failed, skipped: store.skipped },
+    counts: store.counts,
     durationMs: Date.now() - startedAt,
     requestId: workerId,
   })));

@@ -10,7 +10,11 @@ const ids = {
   job: "77000000-0000-4000-8000-000000000005",
 };
 
-const state = vi.hoisted(() => ({ outsideWindow: false }));
+const state = vi.hoisted(() => ({
+  outsideWindow: false,
+  approvedTemplate: false,
+  existingDelivery: false,
+}));
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), sendText: vi.fn(), sendTemplate: vi.fn(), loadCapability: vi.fn(), recordGrowth: vi.fn() }));
 
 function query(data: unknown) {
@@ -38,7 +42,7 @@ vi.mock("@/lib/supabase/admin", () => ({
           notify_production_preparing: true, notify_payment_paid: true, notify_pickup_ready: true,
           notify_pickup_completed: true, notify_out_for_delivery: true, notify_delivered: true,
           notify_order_canceled: true, order_notification_custom_templates: null,
-          order_notification_template_name: null, order_notification_template_language: "pt_BR",
+          order_notification_template_name: state.approvedTemplate ? "order_update" : null, order_notification_template_language: "pt_BR",
         },
         stores: { name: "Loja Técnica FLOW-10", slug: "flow10-public-store", status: "active" },
         order_notification_contexts: { tracking_access_token: "flow10-technical-tracking-token" },
@@ -81,15 +85,18 @@ describe("FLOW-10 D08/D10 notification safety", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     state.outsideWindow = false;
+    state.approvedTemplate = false;
+    state.existingDelivery = false;
     process.env.APP_URL = "https://pedeaqui.example";
     mocks.loadCapability.mockResolvedValue({ businessType: "restaurant", modules: {}, onlinePaymentReady: true, deliveryOperationEnabled: true, workflowEligibility: {}, workflowSettings: {} });
     mocks.sendText.mockResolvedValue({ externalMessageId: "technical-provider-message" });
+    mocks.sendTemplate.mockResolvedValue({ externalMessageId: "technical-template-message" });
     mocks.recordGrowth.mockResolvedValue(undefined);
     mocks.rpc.mockImplementation(async (name: string) => {
       if (name === "order_notification_claim_for_order_internal") return { data: [{ id: ids.job, organization_id: ids.organization, store_id: ids.store, order_id: ids.order, domain_event_id: ids.event, notification_type: "out_for_delivery", attempts: 1 }], error: null };
       if (name === "conversation_resolve_outbound_internal") return { data: { conversation_id: "technical-conversation", external_id: "5511988880000" }, error: null };
       if (name === "order_notification_claim_workflow_checkpoint_internal") return { data: true, error: null };
-      if (name === "conversation_create_outbound_internal") return { data: { id: "technical-outbound-message", delivery_status: "pending" }, error: null };
+      if (name === "conversation_create_outbound_internal") return { data: { id: "technical-outbound-message", delivery_status: state.existingDelivery ? "delivered" : "pending" }, error: null };
       return { data: null, error: null };
     });
   });
@@ -111,6 +118,9 @@ describe("FLOW-10 D08/D10 notification safety", () => {
       p_status: "skipped",
       p_error_code: "template_required",
     }));
+    expect(mocks.recordGrowth).toHaveBeenCalledWith(expect.objectContaining({
+      counts: expect.objectContaining({ skipped: 1, suppressed: 1, suppressed_template_required: 1 }),
+    }));
   });
 
   it("D10 uses the immutable order snapshot when the linked customer record is missing", async () => {
@@ -122,8 +132,36 @@ describe("FLOW-10 D08/D10 notification safety", () => {
       p_customer_id: "77000000-0000-4000-8000-000000000006",
     }));
     expect(mocks.sendText).toHaveBeenCalledWith(expect.objectContaining({ recipient: "5511988880000" }));
+    expect(mocks.recordGrowth).toHaveBeenCalledWith(expect.objectContaining({
+      counts: expect.objectContaining({ sent: 1, sent_freeform: 1, sent_template: 0, sent_existing: 0 }),
+    }));
     const body = mocks.sendText.mock.calls[0]?.[0]?.body;
     expect(body).toContain("#908");
     expect(body).not.toContain(`/m/flow10-public-store/pedido/${ids.order}/acesso`);
+  });
+
+  it("counts an approved template outside the session window", async () => {
+    state.outsideWindow = true;
+    state.approvedTemplate = true;
+    const result = await runOrderWhatsAppNotificationWorker({ orderId: ids.order, limit: 1 });
+
+    expect(result).toEqual({ claimed: 1, sent: 1, failed: 0, skipped: 0 });
+    expect(mocks.sendTemplate).toHaveBeenCalledTimes(1);
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.recordGrowth).toHaveBeenCalledWith(expect.objectContaining({
+      counts: expect.objectContaining({ sent: 1, sent_freeform: 0, sent_template: 1, sent_existing: 0 }),
+    }));
+  });
+
+  it("counts an existing delivery without a new provider send", async () => {
+    state.existingDelivery = true;
+    const result = await runOrderWhatsAppNotificationWorker({ orderId: ids.order, limit: 1 });
+
+    expect(result).toEqual({ claimed: 1, sent: 1, failed: 0, skipped: 0 });
+    expect(mocks.sendText).not.toHaveBeenCalled();
+    expect(mocks.sendTemplate).not.toHaveBeenCalled();
+    expect(mocks.recordGrowth).toHaveBeenCalledWith(expect.objectContaining({
+      counts: expect.objectContaining({ sent: 1, sent_freeform: 0, sent_template: 0, sent_existing: 1 }),
+    }));
   });
 });
