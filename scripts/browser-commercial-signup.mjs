@@ -1565,8 +1565,17 @@ async function verifyMerchantOperationsForms(browser) {
         await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-compras.png` });
       }
     }
-    await operator.getByLabel(`Quantidade de ${product}`).fill("2");
-    await operator.getByRole("button", { name: "Criar pedido de compra" }).press("Enter");
+    const quantity = operator.getByLabel(`Quantidade de ${product}`);
+    const cost = operator.getByLabel(`Custo de ${product}`);
+    const createPurchase = operator.getByRole("button", { name: "Criar pedido de compra" });
+    await quantity.fill("2");
+    await cost.fill("vinte");
+    await createPurchase.press("Enter");
+    await operator.getByRole("alert").filter({ hasText: "Informe um valor em reais" }).waitFor();
+    assert.equal(await quantity.inputValue(), "2");
+    assert.equal(await cost.inputValue(), "vinte");
+    await cost.fill("20,00");
+    await createPurchase.press("Enter");
     await operator.getByRole("status").filter({ hasText: "Pedido de compra criado em rascunho." }).waitFor();
     const order = await read(admin.from("purchase_orders").select("status").match(scope).single());
     assert.equal(order.status, "draft");
