@@ -19,6 +19,9 @@
 }
 
 .brand-row { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-1) var(--space-2) var(--space-5); }
+.sidebar-logo-dark { display: none; }
+:root[data-theme="dark"] .sidebar-logo-light { display: none; }
+:root[data-theme="dark"] .sidebar-logo-dark { display: block; }
 .brand-mark { width: var(--space-8); height: var(--space-8); border-radius: var(--radius-md); background: linear-gradient(135deg, var(--accent), var(--accent-strong)); display: grid; place-items: center; font-weight: var(--font-weight-extrabold); color: var(--text-on-brand); box-shadow: var(--shadow-sm); }
 .brand-logo-image { width: var(--space-8); height: var(--space-8); object-fit: contain; border-radius: var(--radius-md); }
 .brand-wordmark { font-size: var(--font-size-lg); letter-spacing: -0.02em; }
