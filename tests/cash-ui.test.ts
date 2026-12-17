@@ -17,6 +17,8 @@ describe("cash operation UI", () => {
     expect(operation).toContain("cashMovementAction.bind(null, \"supply\"");
     expect(operation).toContain("cashMovementAction.bind(null, \"withdrawal\"");
     expect(operation).toContain("closeCashSessionAction");
+    expect(operation).toContain('confirmLabel="Confirmar fechamento"');
+    expect(operation).toContain('<span>Dinheiro contado</span><input');
     for (const ability of ["abilities.open", "abilities.supply", "abilities.withdraw", "abilities.close"]) expect(operation).toContain(ability);
   });
 
