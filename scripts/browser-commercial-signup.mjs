@@ -668,7 +668,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${fixture}`);
     const commonRoutes = [
       ["dining", "/salao", "Salão e mesas"], ["gas_containers", "/vasilhames", "Vasilhames"],
-      ["scale", "/escala", "Plano e expansão"],
+      ["scale", "/escala", "Plano e unidades"],
     ];
     const restaurantRoutes = [
       ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
@@ -686,6 +686,25 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
       if (allowed) {
         await waitForOperatorControl(owner, owner.getByRole("heading", { name: heading, exact: true, level: 1 }), heading);
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
+      }
+      if (allowed && module === "scale" && businessType === "restaurant") {
+        await owner.getByText("Gestão de várias unidades", { exact: true }).waitFor();
+        await owner.getByText("Domínios personalizados", { exact: true }).first().waitFor();
+        await owner.getByText("Em teste", { exact: true }).waitFor();
+        await owner.getByRole("textbox", { name: "Nome do grupo" }).waitFor();
+        const originalViewport = owner.viewportSize();
+        checks.planUnitsLayouts = [];
+        for (const theme of ["light", "dark"]) {
+          await owner.emulateMedia({ colorScheme: theme });
+          await owner.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+          for (const width of [320, 768, 1366]) {
+            await owner.setViewportSize({ width, height: 900 });
+            checks.planUnitsLayouts.push(await measureLayout(owner, { theme, width, view: "plano e unidades" }));
+          }
+        }
+        await owner.setViewportSize(originalViewport);
+        await owner.emulateMedia({ colorScheme: null });
+        console.log("PLAN_UNITS_LAYOUT_OK", JSON.stringify({ cases: checks.planUnitsLayouts.length }));
       }
     }
     // Continue with the rest of the paid feature entry points. An included

@@ -18,22 +18,30 @@ function entitlementLabel(value: { enabled: boolean; limit_value: number | null;
   if (value.limit_value === null) return "Incluído";
   return `${value.remaining ?? 0} disponível(is) de ${value.limit_value}`;
 }
-const featureLabels: Record<string, string> = {
+type ScaleFeature = keyof Awaited<ReturnType<typeof ScaleService.load>>["entitlements"];
+
+const featureLabels: Record<ScaleFeature, string> = {
+  "branding.white_label": "Marca própria",
+  "domains.custom": "Domínios personalizados",
+  "scale.multiunit": "Gestão de várias unidades",
   "scale.central_purchasing": "Central de compras",
   "scale.bi": "Visão multiunidade",
   "integrations.marketplace": "Integrações",
-  "branding.white_label": "Marca própria",
-  "custom_domains": "Domínios personalizados",
 };
-function featureLabel(key: string) {
-  return featureLabels[key] ?? key.replace(/[._-]+/g, " ").replace(/^./, (value) => value.toUpperCase());
-}
 const subscriptionLabels: Record<string, string> = {
   active: "Ativo",
   trialing: "Em teste",
   past_due: "Pagamento pendente",
-  canceled: "Cancelado",
+  cancelled: "Cancelado",
+  expired: "Expirado",
   incomplete: "Configuração pendente",
+};
+
+const domainLabels: Record<string, string> = {
+  pending: "Aguardando verificação",
+  verified: "Verificado",
+  failed: "Falha na verificação",
+  disabled: "Desativado",
 };
 
 export default async function ScalePage() {
@@ -47,11 +55,11 @@ export default async function ScalePage() {
     values.push(row.store_id);
     memberships.set(row.group_id, values);
   }
-  const planStatus = data.subscription?.status ? subscriptionLabels[data.subscription.status] ?? data.subscription.status : "Sem assinatura";
+  const planStatus = data.subscription?.status ? subscriptionLabels[data.subscription.status] ?? "Situação indisponível" : "Sem assinatura";
 
   return (
     <section className={styles.page}>
-      <PageHeader title="Plano e expansão" description="Veja o que está incluído no plano, organize várias unidades e configure recursos de marca própria quando precisar." />
+      <PageHeader title="Plano e unidades" description="Veja o que está incluído no plano, organize várias unidades e configure recursos de marca própria quando precisar." />
 
       <div className={styles.metrics}>
         <article className={`card ${styles.metric}`}><span>Plano atual</span><strong>{data.plan?.name ?? "Sem plano ativo"}</strong></article>
@@ -61,13 +69,13 @@ export default async function ScalePage() {
 
       <article className={`card ${styles.card}`}>
         <div className={styles.sectionHead}>
-          <div className={styles.sectionCopy}><h2>Recursos do plano</h2><p className={styles.muted}>O plano libera capacidades; as permissões da equipe continuam definindo quem pode usar cada área.</p></div>
+          <div className={styles.sectionCopy}><h2>Recursos do plano</h2><p className={styles.muted}>As permissões da equipe definem quem pode usar cada recurso incluído no plano.</p></div>
         </div>
         <div className={styles.features}>
-          {Object.entries(data.entitlements).map(([key, value]) => (
+          {(Object.keys(featureLabels) as ScaleFeature[]).map((key) => (
             <div className={styles.feature} key={key}>
-              <strong>{featureLabel(key)}</strong>
-              <small>{entitlementLabel(value)}</small>
+              <strong>{featureLabels[key]}</strong>
+              <small>{entitlementLabel(data.entitlements[key])}</small>
             </div>
           ))}
         </div>
@@ -95,14 +103,14 @@ export default async function ScalePage() {
         <div className={styles.detailsBody}>
           <p className={styles.muted}>Conecte um endereço próprio, como pedidos.suaempresa.com.br, quando esse recurso estiver disponível no seu plano.</p>
           <form action={configureDomainAction} className={styles.rowForm}>
-            <input className={styles.input} name="hostname" placeholder="pedidos.suaempresa.com.br" required />
-            <select className={styles.input} name="storeId"><option value="">Toda a organização</option>{data.stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select>
+            <label className={styles.field}>Endereço do domínio<input className={styles.input} name="hostname" placeholder="pedidos.suaempresa.com.br" required /></label>
+            <label className={styles.field}>Aplicar a<select className={styles.input} name="storeId"><option value="">Toda a organização</option>{data.stores.map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
             <button className={styles.button} disabled={!data.canEdit}>Adicionar domínio</button>
           </form>
           <div className={styles.list}>{data.domains.map((domain) => (
             <div key={domain.id} className={styles.item}>
               <strong>{domain.hostname}</strong>
-              <span className={styles.muted}>Situação: {domain.status}</span>
+              <span className={styles.muted}>{domainLabels[domain.status] ?? "Situação indisponível"}</span>
               {domain.status !== "verified" ? <span className={styles.muted}>Para confirmar a propriedade, crie o registro TXT <code>_pedeaqui.{domain.hostname}</code> com o valor <code>pedeaqui-verification={domain.verification_token}</code>.</span> : null}
               {domain.last_error ? <span style={{ color: "var(--danger)" }}>{domain.last_error}</span> : null}
               <form action={verifyDomainAction}><input type="hidden" name="domainId" value={domain.id} /><button className={styles.button} disabled={!data.canEdit || domain.status === "verified"}>{domain.status === "verified" ? "Domínio verificado" : "Verificar domínio"}</button></form>
@@ -114,8 +122,8 @@ export default async function ScalePage() {
       <article className={`card ${styles.card}`}>
         <div className={styles.sectionHead}><div className={styles.sectionCopy}><h2>Grupos de unidades</h2><p className={styles.muted}>Agrupe lojas ou franquias para facilitar uma operação com várias unidades.</p></div></div>
         <form action={createScaleGroupAction} className={styles.rowForm}>
-          <input className={styles.input} name="key" placeholder="ex.: interior-sp" required />
-          <input className={styles.input} name="name" placeholder="Ex.: Interior SP" required />
+          <label className={styles.field}>Identificador do grupo<input className={styles.input} name="key" placeholder="Ex.: interior-sp" required /></label>
+          <label className={styles.field}>Nome do grupo<input className={styles.input} name="name" placeholder="Ex.: Interior SP" required /></label>
           <button className={styles.button} disabled={!data.canEdit}>Criar grupo</button>
         </form>
         <div className={styles.list}>{data.groups.map((group) => (
@@ -124,7 +132,7 @@ export default async function ScalePage() {
             <span className={styles.muted}>Unidades: {(memberships.get(group.id) ?? []).map((id) => data.stores.find((store) => store.id === id)?.name ?? id).join(", ") || "nenhuma"}</span>
             <form action={assignScaleStoreAction} className={styles.rowForm}>
               <input type="hidden" name="groupId" value={group.id} />
-              <select className={styles.input} name="storeId">{data.stores.filter((store) => store.status === "active").map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select>
+              <label className={styles.field}>Unidade<select className={styles.input} name="storeId">{data.stores.filter((store) => store.status === "active").map((store) => <option key={store.id} value={store.id}>{store.name}</option>)}</select></label>
               <button className={styles.button} disabled={!data.canEdit}>Adicionar unidade</button>
             </form>
           </div>
@@ -149,7 +157,7 @@ export default async function ScalePage() {
       <details className={styles.details}>
         <summary>Integrações avançadas</summary>
         <div className={styles.detailsBody}>
-          {!data.entitlements["integrations.marketplace"].enabled ? <p className={styles.muted}>Integrações adicionais não estão incluídas no plano atual.</p> : marketplace.length === 0 ? <p className={styles.muted}>Nenhuma integração disponível no catálogo.</p> : <div className={styles.list}>{marketplace.map((item) => <div className={styles.item} key={item.adapter_key}><strong>{item.display_name}</strong><span className={styles.muted}>{item.description}</span><form action={installIntegrationAction} className={styles.rowForm}><input type="hidden" name="adapterKey" value={item.adapter_key} /><select className={styles.input} name="environment"><option value="sandbox">Teste</option><option value="homologation">Homologação</option><option value="production">Produção</option></select><input className={styles.input} name="secretRef" placeholder="Referência da credencial" /><input className={styles.input} name="webhookSecretRef" placeholder="Referência do webhook" /><button className={styles.button} disabled={!data.canEdit}>{item.installed ? "Atualizar integração" : "Instalar integração"}</button></form></div>)}</div>}
+          {!data.entitlements["integrations.marketplace"].enabled ? <p className={styles.muted}>Integrações adicionais não estão incluídas no plano atual.</p> : marketplace.length === 0 ? <p className={styles.muted}>Nenhuma integração disponível no catálogo.</p> : <div className={styles.list}>{marketplace.map((item) => <div className={styles.item} key={item.adapter_key}><strong>{item.display_name}</strong><span className={styles.muted}>{item.description}</span><form action={installIntegrationAction} className={styles.rowForm}><input type="hidden" name="adapterKey" value={item.adapter_key} /><label className={styles.field}>Ambiente<select className={styles.input} name="environment"><option value="sandbox">Teste</option><option value="homologation">Homologação</option><option value="production">Produção</option></select></label><label className={styles.field}>Referência da credencial<input className={styles.input} name="secretRef" /></label><label className={styles.field}>Referência do webhook<input className={styles.input} name="webhookSecretRef" /></label><button className={styles.button} disabled={!data.canEdit}>{item.installed ? "Atualizar integração" : "Instalar integração"}</button></form></div>)}</div>}
         </div>
       </details>
     </section>
