@@ -128,6 +128,10 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --order-layout
 
+      - name: Verify authenticated catalog, register and inbox layouts
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --merchant-layout
+
       - name: Validate commercial signup, checkout and delivery in WebKit over HTTPS
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         shell: bash
