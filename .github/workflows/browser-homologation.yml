@@ -131,6 +131,10 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --merchant-layout
 
+      - name: Verify production and dispatch layouts with a disposable order
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        run: node scripts/browser-commercial-signup.mjs --production-delivery-layout
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
