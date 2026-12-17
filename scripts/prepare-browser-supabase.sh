@@ -17,7 +17,7 @@ contents = config.read_text()
 settings = {
     "auth": {
         "site_url": '"http://127.0.0.1:3000"',
-        "additional_redirect_urls": '["http://127.0.0.1:3000/**"]',
+        "additional_redirect_urls": '["http://127.0.0.1:3000/**", "https://127.0.0.1:3443/**"]',
     },
     "auth.email": {"enable_confirmations": "true"},
 }

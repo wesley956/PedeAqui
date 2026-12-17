@@ -8,6 +8,7 @@ on:
       - "tests/**"
       - "scripts/browser-homologation.mjs"
       - "scripts/browser-commercial-signup.mjs"
+      - "scripts/browser-fixture-https.mjs"
       - "scripts/browser-order-print-reliability.mjs"
       - "scripts/browser-event-store-closure.mjs"
       - "scripts/prepare-browser-supabase.sh"
@@ -135,6 +136,36 @@ jobs:
         if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
         run: node scripts/browser-commercial-signup.mjs --cash-dining
 
+      - name: Validate commercial signup, checkout and delivery in WebKit over HTTPS
+        if: ${{ !cancelled() && (steps.commercial-order.outcome == 'success' || steps.commercial-order.outcome == 'failure') }}
+        shell: bash
+        env:
+          BASE_URL: https://127.0.0.1:3443
+          APP_URL: https://127.0.0.1:3443
+          NEXT_PUBLIC_SUPABASE_URL: https://127.0.0.1:54443
+        run: |
+          set -Eeuo pipefail
+          tls_dir="$(mktemp -d "$RUNNER_TEMP/pedeaqui-webkit-tls.XXXXXX")"
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 -subj '/CN=127.0.0.1' \
+            -addext 'subjectAltName=IP:127.0.0.1' -keyout "$tls_dir/key.pem" -out "$tls_dir/cert.pem" >/dev/null 2>&1
+          export NODE_EXTRA_CA_CERTS="$tls_dir/cert.pem"
+          node scripts/browser-fixture-https.mjs "$tls_dir/key.pem" "$tls_dir/cert.pem" &
+          proxy_pid=$!
+          app_pid=
+          trap 'kill "$proxy_pid" ${app_pid:+"$app_pid"} 2>/dev/null || true' EXIT
+          npm run build
+          npm run start -- --hostname 127.0.0.1 --port 3001 > /tmp/pedeaqui-webkit-app.log 2>&1 &
+          app_pid=$!
+          for _ in {1..30}; do
+            if curl -fsS --cacert "$tls_dir/cert.pem" "$BASE_URL/api/health" >/dev/null; then
+              node scripts/browser-commercial-signup.mjs --webkit
+              exit 0
+            fi
+            sleep 2
+          done
+          echo 'The HTTPS fixture did not become ready.' >&2
+          exit 1
+
       - name: Upload browser evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -146,7 +177,7 @@ jobs:
 
       - name: Show local app log on failure
         if: failure()
-        run: tail -n 200 /tmp/pedeaqui-browser-app.log || true
+        run: tail -n 200 /tmp/pedeaqui-browser-app.log /tmp/pedeaqui-webkit-app.log || true
 
       - name: Stop local PedeAqui
         if: always()
