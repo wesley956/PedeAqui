@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { DeliveryOperationForm } from "@/features/delivery/operation-forms";
+import { deliveryBoardStage } from "@/features/delivery/board-stage";
+import { productionStatusLabels, type ProductionStatus } from "@/server/orders/state-machines";
 import { DeliverySla } from "@/features/delivery/delivery-sla";
 import styles from "@/features/delivery/delivery.module.css";
 
@@ -33,15 +35,16 @@ type DeliveryRow = {
   delivery: { id: string; driver_id: string | null; promised_by_at: string | null; delivered_at: string | null } | null;
 };
 
-type QueueKey = "late" | "waiting" | "assigned" | "picked_up" | "route";
+type QueueKey = "late" | ReturnType<typeof deliveryBoardStage>;
 const queueLabels: Record<QueueKey, string> = {
   late: "Atrasadas",
   waiting: "Aguardando expedição",
+  preparing: "Em preparação",
   assigned: "Com entregador",
   picked_up: "Retiradas",
   route: "Em rota",
 };
-const queueOrder: QueueKey[] = ["late", "waiting", "assigned", "picked_up", "route"];
+const queueOrder: QueueKey[] = ["late", "waiting", "assigned", "picked_up", "route", "preparing"];
 
 function money(cents: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
@@ -55,11 +58,7 @@ function isLate(order: DeliveryRow, now: number) {
   return Boolean(promised && !order.delivery?.delivered_at && Date.parse(promised) < now);
 }
 function queueFor(order: DeliveryRow, now: number): QueueKey {
-  if (isLate(order, now)) return "late";
-  if (["pending", "awaiting_assignment"].includes(order.fulfillment_status)) return "waiting";
-  if (order.fulfillment_status === "assigned") return "assigned";
-  if (order.fulfillment_status === "picked_up") return "picked_up";
-  return "route";
+  return isLate(order, now) ? "late" : deliveryBoardStage(order);
 }
 
 export function DeliveryBoard({ deliveries, drivers, driverNames }: {
@@ -95,18 +94,19 @@ function DeliveryCard({ order, drivers, driverNames, now }: { order: DeliveryRow
   const delivery = order.delivery;
   const late = isLate(order, now);
   const externallyManaged = Boolean(order.external_delivery);
-  const canStart = !externallyManaged && order.fulfillment_status === "pending" && ["ready", "not_required"].includes(order.production_status);
+  const stage = deliveryBoardStage(order);
+  const canStart = !externallyManaged && order.fulfillment_status === "pending" && stage === "waiting";
   const canAssign = !externallyManaged && (["awaiting_assignment", "assigned"].includes(order.fulfillment_status) || canStart);
   const status = externallyManaged
     ? `${order.external_delivery?.logisticsLabel} · sincronização pelo canal integrado`
-    : order.fulfillment_status === "pending" ? "Pronta para expedição"
+    : order.fulfillment_status === "pending" ? stage === "waiting" ? "Pronta para expedição" : "Aguardando preparo"
       : order.fulfillment_status === "awaiting_assignment" ? "Aguardando entregador"
         : order.fulfillment_status === "assigned" ? "Entregador atribuído"
           : order.fulfillment_status === "picked_up" ? "Retirada no restaurante" : "Em rota";
 
   return <article className={styles.card} data-late={late || undefined} data-logistics={order.external_delivery?.logisticsOwner ?? "internal"}>
     <div className={styles.cardHeader}>
-      <div><div className={styles.orderTitle}>#{order.display_number} · {order.customer_name_snapshot}</div><div className={styles.status}>{status} · Produção: {order.production_status}</div></div>
+      <div><div className={styles.orderTitle}>#{order.display_number} · {order.customer_name_snapshot}</div><div className={styles.status}>{status} · Produção: {productionStatusLabels[order.production_status as ProductionStatus] ?? order.production_status}</div></div>
       <div className={styles.deadline}><DeliverySla promisedByAt={delivery?.promised_by_at ?? null} deliveredAt={delivery?.delivered_at ?? null} /></div>
     </div>
     <div className={styles.infoGrid}>
