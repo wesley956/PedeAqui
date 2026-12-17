@@ -59,13 +59,13 @@ export function KitchenBoard({ storeId, stations, orders: initialOrders, initial
   const counts = useMemo(() => {
     let attention = 0;
     let late = 0;
-    for (const order of visibleOrders) {
+    for (const order of filteredOrders) {
       const urgency = kitchenUrgency(order, now);
       if (urgency === "attention") attention += 1;
       if (urgency === "late") late += 1;
     }
     return { attention, late };
-  }, [now, visibleOrders]);
+  }, [now, filteredOrders]);
 
   return (
     <div className={styles.board}>
@@ -154,5 +154,5 @@ function KitchenCard({ order, now, stationNames, filteredByStation, businessType
 }
 
 function Summary({ label, value, tone = "neutral" }: { label: string; value: number; tone?: "neutral" | "warning" | "danger" }) {
-  return <div className={styles.summaryItem} data-tone={tone}><span>{label}</span><strong className={styles.summaryValue}>{value}</strong></div>;
+  return <div className={styles.summaryItem} data-tone={value > 0 ? tone : "neutral"}><span>{label}</span><strong className={styles.summaryValue}>{value}</strong></div>;
 }

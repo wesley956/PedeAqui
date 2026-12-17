@@ -1319,6 +1319,96 @@ async function verifyMerchantLayout(browser) {
   }
 }
 
+async function verifyProductionDeliveryLayout(browser) {
+  const { owner, store } = await signupFixture(browser, "management");
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const customer = await pageFor(browser);
+  const operator = await owner.context().newPage();
+  await owner.close();
+  const meal = "Espetinho de frango com acompanhamentos da homologação";
+  const evidence = "artifacts/browser-homologation/production-delivery";
+  await mkdir(evidence, { recursive: true });
+  checks.productionDeliveryLayouts = [];
+  try {
+    await preparePickup(store);
+    await read(admin.from("products").insert({
+      ...scope, name: meal, price_cents: 2500, active: true, availability: "available",
+    }));
+    await read(admin.from("store_delivery_settings").upsert({
+      ...scope, enabled: true, fee_mode: "neighborhood", require_neighborhood_match: true,
+    }, { onConflict: "store_id" }));
+    await read(admin.from("delivery_neighborhoods").insert({
+      ...scope, neighborhood_name: "Centro", neighborhood_key: "centro|sao-paulo|sp",
+      city: "São Paulo", state: "SP", fee_cents: 700, active: true,
+    }));
+    await read(admin.from("store_menu_settings").update({ allow_delivery: true }).match(scope));
+
+    await openFixturePage(customer, `/m/${store.slug}`);
+    await customer.getByRole("button", { name: `Adicionar ${meal} ao carrinho` }).click();
+    await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await customer.getByRole("button", { name: /^Entrega/ }).click();
+    await customer.locator('input[name="phone"]').fill("11988884444");
+    await customer.locator('input[name="name"]').fill("Cliente de Produção e Entregas");
+    await customer.getByRole("searchbox", { name: "Buscar bairro atendido" }).fill("Centro");
+    await customer.getByRole("option", { name: /Centro.*7,00/ }).click();
+    await customer.locator('input[name="street"]').fill("Rua fictícia da matriz");
+    await customer.locator('input[name="number"]').fill("10");
+    await customer.locator('input[name="paymentMethod"][value="cash"]').check();
+    await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    await customer.getByRole("button", { name: /Confirmar pedido.*32,00/ }).click();
+    await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+    const order = await read(admin.from("orders").select("id").match(scope).eq("fulfillment_type", "delivery").single());
+    await openFixturePage(operator, `/pedidos/${order.id}`);
+    const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
+    if (await closeGuide.isVisible()) {
+      await closeGuide.click();
+      await closeGuide.waitFor({ state: "hidden" });
+    }
+    const { advance, orderState } = observeTransitions(operator, store, order, "productionDeliveryLayoutStates");
+    await advance("Aceitar pedido", "order_status", "confirmed");
+    await openFixturePage(operator, "/producao");
+    await advance("Iniciar preparo", "production_status", "preparing");
+
+    for (const theme of ["light", "dark"]) {
+      await operator.emulateMedia({ colorScheme: theme });
+      for (const [view, route, label] of [
+        ["producao", "/producao", meal],
+        ["entregas", "/entregas", "Aguardando preparo"],
+      ]) {
+        await openFixturePage(operator, route);
+        await operator.waitForFunction(expected => document.documentElement.dataset.theme === expected, theme);
+        for (const width of [320, 768, 1366]) {
+          await operator.setViewportSize({ width, height: 900 });
+          const card = operator.locator("article").filter({ hasText: "Cliente de Produção e Entregas" });
+          await waitForOperatorControl(operator, card.getByText(label, { exact: view === "producao" }), label);
+          if (view === "producao") {
+            await card.getByRole("button", { name: "Marcar como pronto" }).click({ trial: true });
+          } else {
+            const preparation = operator.getByRole("region", { name: "Em preparação" });
+            await preparation.getByText("Cliente de Produção e Entregas", { exact: false }).waitFor();
+            await card.getByText("Pronta para expedição", { exact: false }).waitFor({ state: "hidden" });
+          }
+          checks.productionDeliveryLayouts.push(await measureLayout(operator, { theme, width, view }));
+          await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-${view}.png` });
+        }
+      }
+    }
+    await openFixturePage(operator, "/producao");
+    await advance("Marcar como pronto", "production_status", "ready");
+    await openFixturePage(operator, "/entregas");
+    const dispatch = operator.getByRole("region", { name: "Aguardando expedição" });
+    await waitForOperatorControl(operator, dispatch.getByText("Pronta para expedição", { exact: false }), "Pronta para expedição");
+    assert.equal((await orderState()).fulfillment_status, "pending");
+    console.log("PRODUCTION_DELIVERY_LAYOUT_OK", JSON.stringify({
+      cases: checks.productionDeliveryLayouts.length,
+      deliveryReadyOnlyAfterProduction: true,
+    }));
+  } finally {
+    await customer.context().close();
+    await owner.context().close();
+  }
+}
+
 async function verifyMerchantOperationsForms(browser) {
   const { owner, store } = await signupFixture(browser, "management");
   const scope = { organization_id: store.organization_id, store_id: store.id };
@@ -1385,7 +1475,7 @@ async function verifyMerchantOperationsForms(browser) {
 
     await openFixturePage(operator, "/clientes");
     await operator.getByText("Cadastrar cliente manualmente", { exact: true }).press("Enter");
-    await operator.getByLabel("Nome", { exact: true }).fill(client);
+    await operator.getByRole("textbox", { name: /^Nome(?:\s+Obrigatório)?$/ }).fill(client);
     await operator.getByLabel("Telefone", { exact: true }).fill("11955556789");
     await operator.getByRole("button", { name: "Cadastrar cliente", exact: true }).press("Enter");
     const row = operator.getByRole("link", { name: new RegExp(client) });
@@ -1403,6 +1493,7 @@ const verifyPlans = process.argv.includes("--plans");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
 const verifyMerchants = process.argv.includes("--merchant-layout");
+const verifyProductionDelivery = process.argv.includes("--production-delivery-layout");
 const verifyMerchantForms = process.argv.includes("--merchant-operations-forms");
 try {
   if (verifyPlans) {
@@ -1426,6 +1517,8 @@ try {
     await verifyOrderLayout(browser);
   } else if (verifyMerchants) {
     await verifyMerchantLayout(browser);
+  } else if (verifyProductionDelivery) {
+    await verifyProductionDeliveryLayout(browser);
   } else if (verifyMerchantForms) {
     await verifyMerchantOperationsForms(browser);
   } else {
@@ -1434,7 +1527,7 @@ try {
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
-  const scenario = verifyMerchantForms ? "merchant-operations-forms" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
+  const scenario = verifyMerchantForms ? "merchant-operations-forms" : verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
     : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
   const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
