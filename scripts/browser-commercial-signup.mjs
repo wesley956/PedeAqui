@@ -1196,7 +1196,10 @@ async function verifyCashDining(browser) {
       await closeGuide.click();
       await closeGuide.waitFor({ state: "hidden" });
     }
-    await operator.getByLabel("CAIXA", { exact: true }).selectOption(cashRegister.id);
+    const openCash = operator.getByRole("button", { name: "Abrir caixa", exact: true });
+    await waitForOperatorControl(operator, openCash, "Abrir caixa");
+    const registerSelect = operator.locator('select[name="cashRegisterId"]');
+    await registerSelect.selectOption(cashRegister.id);
     await operator.getByLabel("SALDO INICIAL").fill("50,00");
     await operator.getByRole("button", { name: "Abrir caixa", exact: true }).click();
     await operator.getByRole("heading", { name: "Fechar e conferir" }).waitFor();
