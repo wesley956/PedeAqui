@@ -1056,7 +1056,7 @@ async function verifyMerchantLayout(browser) {
         await verify(width);
         checks.merchantLayouts.push(await measureLayout(operator, { theme, width, view }));
         if ([320, 768, 1366].includes(width)) {
-          await operator.screenshot({ path: `${evidence}/${theme}-${width}-${view}.png` });
+          await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-${view}.png` });
         }
       }
     };
@@ -1089,6 +1089,8 @@ async function verifyMerchantLayout(browser) {
       await audit("pdv", theme, async () => {
         await finalize.waitFor();
         assert.ok(await finalize.isEnabled());
+        await finalize.click({ trial: true });
+        await operator.getByRole("button", { name: "Abrir assistente do PedeAqui" }).waitFor({ state: "hidden" });
         assert.match(await change.innerText(), /25,00/);
       });
 
@@ -1108,9 +1110,21 @@ async function verifyMerchantLayout(browser) {
         throw error;
       }
       await contactLink.click();
-      const text = operator.getByText(messageBody, { exact: true }).filter({ visible: true }).first();
+      await operator.waitForURL(url => url.searchParams.get("conversation") === conversation.id);
+      const timeline = operator.locator('[aria-label="Histórico da conversa"]');
+      const text = timeline.getByText(messageBody, { exact: true });
+      const conversationHeading = operator.getByRole("heading", { name: "Conversas", exact: true });
+      const channelStatus = operator.locator('[aria-label="Estado do atendimento"]');
       await audit("conversas", theme, async width => {
         await text.waitFor();
+        const title = await conversationHeading.boundingBox();
+        const status = await channelStatus.boundingBox();
+        assert.ok(title && status, "Conversation title and channel status are visible");
+        assert.ok(
+          title.x + title.width <= status.x || title.y + title.height <= status.y
+            || status.x + status.width <= title.x || status.y + status.height <= title.y,
+          `Conversation title overlaps the channel status at ${width}px`,
+        );
         const fontSize = await text.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
         assert.ok(fontSize >= 13, `Conversation message was rendered at ${fontSize}px`);
         if (width >= 1440) await contextPanel.waitFor();
