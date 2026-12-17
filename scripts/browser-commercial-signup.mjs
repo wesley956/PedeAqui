@@ -1433,7 +1433,15 @@ async function verifyMerchantOperationsForms(browser) {
     await itemName.waitFor({ state: "hidden" });
     await newItem.press("Enter");
     await itemName.fill(product);
-    await operator.getByRole("button", { name: "Criar insumo", exact: true }).press("Enter");
+    const minimum = operator.getByLabel("ESTOQUE MÍNIMO", { exact: true });
+    const createItem = operator.getByRole("button", { name: "Criar insumo", exact: true });
+    await minimum.fill("um");
+    await createItem.press("Enter");
+    await operator.getByRole("alert").filter({ hasText: "Quantidade inválida" }).waitFor();
+    assert.equal(await itemName.inputValue(), product);
+    assert.equal(await minimum.inputValue(), "um");
+    await minimum.fill("1");
+    await createItem.press("Enter");
     await operator.getByRole("status").filter({ hasText: "Insumo criado." }).waitFor();
     const item = await read(admin.from("inventory_items").select("id").eq("organization_id", store.organization_id).eq("name", product).single());
 
