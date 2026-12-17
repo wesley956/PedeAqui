@@ -1125,6 +1125,16 @@ async function verifyMerchantLayout(browser) {
             || status.x + status.width <= title.x || status.y + status.height <= title.y,
           `Conversation title overlaps the channel status at ${width}px`,
         );
+        const bounds = await text.evaluate(element => {
+          const workspace = element.closest("[data-selected]");
+          const workspaceBounds = workspace.getBoundingClientRect();
+          const messageBounds = element.getBoundingClientRect();
+          return {
+            visibleLeft: messageBounds.left >= workspaceBounds.left - 1,
+            visibleRight: messageBounds.right <= workspaceBounds.right + 1,
+          };
+        });
+        assert.ok(bounds.visibleLeft && bounds.visibleRight, `Conversation clips the message at ${width}px`);
         const fontSize = await text.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
         assert.ok(fontSize >= 13, `Conversation message was rendered at ${fontSize}px`);
         if (width >= 1440) await contextPanel.waitFor();
