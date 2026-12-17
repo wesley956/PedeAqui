@@ -516,8 +516,39 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   const paymentBoard = await operator.context().newPage();
   try {
     await openFixturePage(paymentBoard, "/pedidos");
+    if (useWebKit) {
+      // The mobile board can show the server-rendered button before React has
+      // attached its handlers. Open its local search before the payment action.
+      const mobileOrders = paymentBoard.getByRole("region", { name: "Pedidos ativos" });
+      await mobileOrders.getByRole("button", { name: "Buscar pedido", exact: true }).tap();
+      await mobileOrders.getByRole("searchbox", { name: "Buscar pedido" }).waitFor();
+      await mobileOrders.getByRole("button", { name: "Fechar busca", exact: true }).tap();
+      await mobileOrders.getByRole("searchbox", { name: "Buscar pedido" }).waitFor({ state: "hidden" });
+    }
+    const posts = [];
+    const boardPath = new URL(paymentBoard.url()).pathname;
+    const onResponse = response => {
+      if (response.request().method() === "POST" && new URL(response.url()).pathname === boardPath) {
+        posts.push({ status: response.status(), action: Boolean(response.request().headers()["next-action"]) });
+      }
+    };
+    const onFailed = request => {
+      if (request.method() === "POST" && new URL(request.url()).pathname === boardPath) {
+        posts.push({ failure: request.failure()?.errorText });
+      }
+    };
+    paymentBoard.on("response", onResponse);
+    paymentBoard.on("requestfailed", onFailed);
     const payment = observeTransitions(paymentBoard, store, order, name === "Cliente Homologação" ? "pickupTransitions" : "cardPickupTransitions");
-    await payment.advance("Marcar pago", "payment_status", "paid");
+    try {
+      await payment.advance("Marcar pago", "payment_status", "paid");
+    } catch (error) {
+      console.log("PAYMENT_BOARD_REQUESTS", JSON.stringify({ browser: checks.browser, posts }));
+      throw error;
+    } finally {
+      paymentBoard.off("response", onResponse);
+      paymentBoard.off("requestfailed", onFailed);
+    }
   } finally {
     await paymentBoard.close();
   }
