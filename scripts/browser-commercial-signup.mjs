@@ -153,7 +153,9 @@ async function openFixturePage(page, pathname) {
 }
 
 async function waitForOperatorControl(operator, control, label) {
-  const streamedError = operator.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true });
+  const streamedError = operator.getByRole("heading", {
+    name: /^(Não foi possível concluir esta operação|Não foi possível carregar a produção)$/,
+  });
   // Next can stream an upstream error after already sending HTTP 200. Retry only
   // that explicit read failure; never retry a business action or hide a missing button.
   const readRetryDelays = [750, 1500, 3000, 6000];
@@ -516,11 +518,10 @@ async function completePickup(operator, customer, store, order, name = "Cliente 
   const paymentBoard = await operator.context().newPage();
   try {
     await openFixturePage(paymentBoard, "/pedidos");
-    if (useWebKit) {
-      // Realtime status changes only after the board client has mounted.
-      await paymentBoard.locator('.operational-realtime-status[data-status]:not([data-status="connecting"])')
-        .first().waitFor({ state: "attached" });
-    }
+    // The server renders the payment button before the board is interactive.
+    // A realtime state change confirms that the client has mounted.
+    await paymentBoard.locator('.operational-realtime-status[data-status]:not([data-status="connecting"])')
+      .first().waitFor({ state: "attached" });
     const posts = [];
     const boardPath = new URL(paymentBoard.url()).pathname;
     const onResponse = response => {
