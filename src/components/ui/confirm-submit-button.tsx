@@ -1,8 +1,13 @@
 "use client";
 
-import { useRef, useState, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 import { Button, type ButtonTone } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/feedback";
+import { useFormStatus } from "react-dom";
+
+const subscribeToMount = () => () => {};
+const mountedInBrowser = () => true;
+const mountedOnServer = () => false;
 
 /**
  * Botão que só envia o formulário depois de uma confirmação no próprio tema
@@ -24,11 +29,12 @@ export function ConfirmSubmitButton({
   confirmLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const mounted = useSyncExternalStore(subscribeToMount, mountedInBrowser, mountedOnServer);
+  const { pending } = useFormStatus();
   const submitter = useRef<HTMLButtonElement | null>(null);
   const label = typeof children === "string" ? children : "Confirmar";
 
   function askFirst(event: MouseEvent<HTMLButtonElement>) {
-    event.preventDefault();
     submitter.current = event.currentTarget;
     setOpen(true);
   }
@@ -36,11 +42,11 @@ export function ConfirmSubmitButton({
   function confirm() {
     setOpen(false);
     const button = submitter.current;
-    button?.form?.requestSubmit(button);
+    button?.form?.requestSubmit();
   }
 
   return <>
-    <Button type="submit" tone={tone} size={size} onClick={askFirst}>{children}</Button>
+    <Button type="button" tone={tone} size={size} disabled={!mounted} loading={pending} onClick={askFirst}>{children}</Button>
     <Dialog
       open={open}
       title={`${label}?`}
