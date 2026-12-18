@@ -3,7 +3,6 @@ import { CORE_MODULE_KEYS, MODULE_CATALOG, MODULE_KEYS, isModuleKey, moduleLabel
 import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { CommercialCatalogService } from "@/server/billing/commercial-catalog-service";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getAccessContext } from "@/server/access/context";
 import { ResourcesClient, type ResourceItem } from "./resources-client";
 import styles from "./resources.module.css";
 import { PageHeader } from "@/components/ui/page-header";
@@ -34,19 +33,22 @@ function availabilityLabel(reason: string | null | undefined) {
 
 export default async function ModulesSettingsPage({ searchParams }: { searchParams: Promise<{ module?: string; error?: string; success?: string }> }) {
   const params = await searchParams;
-  const [snapshot, commercialModules, context] = await Promise.all([
+  const [snapshot, commercialModules] = await Promise.all([
     ModuleAccessService.load(),
     CommercialCatalogService.listCommercialModules(),
-    getAccessContext(),
   ]);
+  const { organizationId, storeId } = snapshot.context;
+  if (!storeId) throw new Error("Module settings require an active store");
   const requestedModule = params.module && isModuleKey(params.module) ? params.module : null;
   const prices = new Map(commercialModules.map((module) => [module.key, module.monthlyPriceCents]));
   const admin = createAdminClient();
-  const { data: pendingRows } = await admin.from("subscription_change_requests")
+  const { data: pendingRows, error: pendingError } = await admin.from("subscription_change_requests")
     .select("feature_id,features(key)")
-    .eq("organization_id", context.organizationId)
+    .eq("organization_id", organizationId)
+    .eq("requested_store_id", storeId)
     .eq("change_type", "add_on")
     .in("status", ["draft", "scheduled"]);
+  if (pendingError) throw pendingError;
   const pendingKeys = new Set((pendingRows ?? []).flatMap((row) => {
     const relation = row.features as unknown as { key?: string } | { key?: string }[] | null;
     const featureKey = Array.isArray(relation) ? relation[0]?.key : relation?.key;
