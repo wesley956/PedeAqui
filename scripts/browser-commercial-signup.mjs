@@ -1700,6 +1700,26 @@ const verifyCashAndDining = process.argv.includes("--cash-dining");
 const verifyMerchantForms = process.argv.includes("--merchant-operations-forms");
 try {
   if (verifyPlans) {
+    const marketing = await pageFor(browser);
+    try {
+      await openFixturePage(marketing, "/planos");
+      const card = key => marketing.locator("article").filter({
+        has: marketing.locator(`a[href*="plan=${key}"]`),
+      });
+      await card("essential").getByText("Pedidos", { exact: true }).waitFor();
+      assert.equal(await card("essential").getByText("Estoque", { exact: true }).count(), 0);
+      const professional = card("professional");
+      await professional.getByText("Entregas", { exact: true }).waitFor();
+      await professional.getByText("Produção", { exact: true }).waitFor();
+      await professional.locator("summary").press("Enter");
+      await professional.getByText("Vasilhames (revendas de gás)", { exact: true }).waitFor();
+      assert.equal(await professional.getByText("Domínios personalizados", { exact: true }).count(), 0);
+      await card("management").getByText("Financeiro", { exact: true }).waitFor();
+      checks.publicPlanModulesMatchPublishedPlans = true;
+      console.log("PUBLIC_PLAN_MODULES_OK");
+    } finally {
+      await marketing.context().close();
+    }
     checks.planEntitlements = {};
     for (const [businessType, plans] of Object.entries(expectedPlans)) {
       const segmentResults = {};
