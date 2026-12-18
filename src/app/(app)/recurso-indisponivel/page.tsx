@@ -27,7 +27,7 @@ export default async function ModuleUnavailablePage({ searchParams }: { searchPa
         <p style={{ margin: 0 }}>Nenhum histórico foi apagado. Se o recurso for habilitado novamente, os dados continuam disponíveis conforme suas permissões.</p>
         <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
           <Link href="/dashboard">Voltar ao painel</Link>
-          {canManageModules ? <Link href="/configuracoes/modulos">Configurar módulos</Link> : null}
+          {canManageModules ? <Link href={moduleKey ? `/configuracoes/modulos?module=${moduleKey}` : "/configuracoes/modulos"}>Configurar módulos</Link> : null}
         </div>
       </article>
     </section>
