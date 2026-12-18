@@ -709,7 +709,7 @@ async function verifyGrowthOverview(owner, store) {
     { ...scope, name: "Campanha pausada", status: "scheduled", scheduled_at, paused_at: new Date().toISOString() },
   ]));
   await openFixturePage(owner, "/crescimento");
-  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Crescimento", level: 1, exact: true }), "Crescimento");
+  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Faça seus clientes voltarem", level: 1, exact: true }), "Crescimento");
   const metric = owner.getByText("Campanhas agendadas ou em execução", { exact: true }).locator("..");
   assert.equal(await metric.locator("strong").textContent(), "1");
   await owner.getByRole("link", { name: "Campanhas", exact: true }).click();

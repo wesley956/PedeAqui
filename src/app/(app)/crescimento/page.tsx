@@ -72,7 +72,7 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
 
   return (
     <main className={styles.root}>
-      <PageHeader title="Crescimento" description="Gerencie fidelidade, cupons e campanhas para incentivar novas compras." />
+      <PageHeader title="Faça seus clientes voltarem" description="Gerencie fidelidade, cupons e campanhas para incentivar novas compras." />
 
       {query.criado && createdLabels[query.criado] ? <p className={styles.success} role="status">{createdLabels[query.criado]}</p> : null}
 
