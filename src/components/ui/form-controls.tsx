@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type {
   InputHTMLAttributes,
   ReactNode,
@@ -13,8 +14,14 @@ type FieldMeta = {
   loading?: boolean;
 };
 
-function describedBy(id: string | undefined, hint?: string, error?: string) {
-  return [hint && id ? `${id}-hint` : null, error && id ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
+function describedBy(id: string, hint?: string, error?: string, additionalDescription?: string) {
+  const feedback = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
+  return [additionalDescription, feedback].filter(Boolean).join(" ") || undefined;
+}
+
+function useFieldId(id?: string) {
+  const generatedId = useId();
+  return id ?? generatedId;
 }
 
 function FieldShell({
@@ -41,7 +48,7 @@ function FieldShell({
 export type InputProps = InputHTMLAttributes<HTMLInputElement> & FieldMeta;
 
 export function Input({ label, hint, error, loading = false, id, name, className, disabled, required, ...props }: InputProps) {
-  const inputId = id ?? name;
+  const inputId = useFieldId(id);
   const classes = [styles.control, error ? styles.invalid : null, className].filter(Boolean).join(" ");
   return (
     <FieldShell id={inputId} label={label} hint={hint} error={error} required={required}>
@@ -52,7 +59,7 @@ export function Input({ label, hint, error, loading = false, id, name, className
         required={required}
         disabled={disabled || loading}
         aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(inputId, hint, error)}
+        aria-describedby={describedBy(inputId, hint, error, props["aria-describedby"])}
         aria-busy={loading || undefined}
         className={classes}
       />
@@ -63,7 +70,7 @@ export function Input({ label, hint, error, loading = false, id, name, className
 export type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & FieldMeta;
 
 export function Textarea({ label, hint, error, loading = false, id, name, className, disabled, required, ...props }: TextareaProps) {
-  const fieldId = id ?? name;
+  const fieldId = useFieldId(id);
   return (
     <FieldShell id={fieldId} label={label} hint={hint} error={error} required={required}>
       <textarea
@@ -73,7 +80,7 @@ export function Textarea({ label, hint, error, loading = false, id, name, classN
         required={required}
         disabled={disabled || loading}
         aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(fieldId, hint, error)}
+        aria-describedby={describedBy(fieldId, hint, error, props["aria-describedby"])}
         aria-busy={loading || undefined}
         className={[styles.control, styles.textarea, error ? styles.invalid : null, className].filter(Boolean).join(" ")}
       />
@@ -84,7 +91,7 @@ export function Textarea({ label, hint, error, loading = false, id, name, classN
 export type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & FieldMeta & { children: ReactNode };
 
 export function SelectField({ label, hint, error, loading = false, id, name, className, disabled, required, children, ...props }: SelectFieldProps) {
-  const fieldId = id ?? name;
+  const fieldId = useFieldId(id);
   return (
     <FieldShell id={fieldId} label={label} hint={hint} error={error} required={required}>
       <select
@@ -94,7 +101,7 @@ export function SelectField({ label, hint, error, loading = false, id, name, cla
         required={required}
         disabled={disabled || loading}
         aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy(fieldId, hint, error)}
+        aria-describedby={describedBy(fieldId, hint, error, props["aria-describedby"])}
         aria-busy={loading || undefined}
         className={[styles.control, error ? styles.invalid : null, className].filter(Boolean).join(" ")}
       >
@@ -110,7 +117,7 @@ type ChoiceProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
 };
 
 function Choice({ type, label, hint, id, name, ...props }: ChoiceProps & { type: "checkbox" | "radio" }) {
-  const fieldId = id ?? name;
+  const fieldId = useFieldId(id);
   return (
     <label className={styles.choice} htmlFor={fieldId}>
       <input {...props} id={fieldId} name={name} type={type} />
@@ -126,7 +133,7 @@ export function Checkbox(props: ChoiceProps) { return <Choice {...props} type="c
 export function Radio(props: ChoiceProps) { return <Choice {...props} type="radio" />; }
 
 export function Switch({ label, hint, id, name, ...props }: ChoiceProps) {
-  const fieldId = id ?? name;
+  const fieldId = useFieldId(id);
   return (
     <label className={styles.choice} htmlFor={fieldId}>
       <span style={{ position: "relative", display: "inline-flex" }}>
