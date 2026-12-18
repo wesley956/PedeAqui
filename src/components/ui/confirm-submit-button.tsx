@@ -31,18 +31,17 @@ export function ConfirmSubmitButton({
   const [open, setOpen] = useState(false);
   const mounted = useSyncExternalStore(subscribeToMount, mountedInBrowser, mountedOnServer);
   const { pending } = useFormStatus();
-  const submitter = useRef<HTMLButtonElement | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const label = typeof children === "string" ? children : "Confirmar";
 
   function askFirst(event: MouseEvent<HTMLButtonElement>) {
-    submitter.current = event.currentTarget;
+    trigger.current = event.currentTarget;
     setOpen(true);
   }
 
   function confirm() {
     setOpen(false);
-    const button = submitter.current;
-    button?.form?.requestSubmit();
+    trigger.current?.form?.requestSubmit();
   }
 
   return <>
