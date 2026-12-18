@@ -28,7 +28,16 @@ export default async function CustomerSubscriptionPage() {
   const subscription = data.subscription;
 
   if (!subscription) {
-    return <main className={styles.page}><PageHeader title="Minha assinatura" description="A assinatura do PedeAqui ainda não foi configurada para esta empresa." /></main>;
+    return (
+      <main className={styles.page}>
+        <PageHeader title="Minha assinatura" />
+        <section className={styles.card} aria-labelledby="subscription-empty-title">
+          <h2 id="subscription-empty-title">Sua empresa ainda não tem uma assinatura</h2>
+          <p className={styles.muted}>Compare os recursos e valores dos planos do PedeAqui.</p>
+          <div><Link href="/planos" className={styles.secondaryLink}>Ver planos</Link></div>
+        </section>
+      </main>
+    );
   }
 
   const contract = await SubscriptionContractAcceptanceService.status(subscription.id);

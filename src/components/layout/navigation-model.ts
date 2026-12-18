@@ -54,7 +54,7 @@ export const NAVIGATION_MODULES = [
   { key: "purchases", label: "Compras", href: "/compras", group: "supplies", permissions: [PERMISSIONS.PURCHASES_VIEW], authorization: "organization" },
   { key: "customers", label: "Clientes", href: "/clientes", group: "relationship", permissions: [PERMISSIONS.CUSTOMERS_VIEW], authorization: "organization" },
   { key: "growth", label: "Crescimento", href: "/crescimento", group: "relationship", permissions: [PERMISSIONS.GROWTH_VIEW], authorization: "organization" },
-  { key: "scale", label: "Plano e expansão", href: "/escala", group: "administration", permissions: [PERMISSIONS.SCALE_VIEW], authorization: "organization" },
+  { key: "scale", label: "Plano e unidades", href: "/escala", group: "administration", permissions: [PERMISSIONS.SCALE_VIEW], authorization: "organization" },
   { key: "team", label: "Equipe", href: "/equipe", group: "administration", permissions: [PERMISSIONS.TEAM_VIEW], authorization: "organization" },
   { key: "subscription", label: "Minha assinatura", href: "/assinatura", group: "administration", permissions: [PERMISSIONS.SUBSCRIPTION_VIEW], authorization: "organization" },
   { key: "settings", label: "Configurações", href: "/configuracoes", group: "administration", permissions: [PERMISSIONS.ORGANIZATION_MANAGE, PERMISSIONS.STORES_VIEW, PERMISSIONS.PRINTING_VIEW, PERMISSIONS.INTEGRATIONS_VIEW, PERMISSIONS.BRANDING_VIEW, PERMISSIONS.SUBSCRIPTION_VIEW], authorization: "organization" },
