@@ -1423,6 +1423,17 @@ async function verifyProductionDeliveryLayout(browser) {
     await customer.getByRole("button", { name: /Confirmar pedido.*32,00/ }).click();
     await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
     const order = await read(admin.from("orders").select("id").match(scope).eq("fulfillment_type", "delivery").single());
+    await openFixturePage(operator, "/dashboard");
+    await waitForOperatorControl(operator, operator.getByRole("heading", { name: "Início", exact: true, level: 1 }), "Início");
+    const completed = operator.locator("article").filter({ has: operator.getByText("Pedidos concluídos", { exact: true }) });
+    await completed.getByText("1 em andamento agora", { exact: true }).waitFor();
+    assert.equal(await completed.locator("strong").textContent(), "0");
+    const attention = operator.getByRole("region", { name: "Ações sugeridas" });
+    await attention.getByRole("link", { name: "Ver pedidos" }).waitFor();
+    const attentionMetric = operator.locator("article").filter({ has: operator.getByText("Ações sugeridas", { exact: true }) });
+    assert.equal(Number(await attentionMetric.locator("strong").textContent()), await attention.getByRole("link").count());
+    checks.dashboardCounts = { openOrderSeparatedFromCompleted: true, actionCountMatchesPanel: true };
+    console.log("DASHBOARD_COUNTS_OK", JSON.stringify(checks.dashboardCounts));
     await openFixturePage(operator, `/pedidos/${order.id}`);
     const closeGuide = operator.getByRole("button", { name: "Fechar guia", exact: true });
     if (await closeGuide.isVisible()) {
