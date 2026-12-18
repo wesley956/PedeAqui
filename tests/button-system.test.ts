@@ -19,7 +19,7 @@ describe("PedeAqui Button system", () => {
 
   it("renders a confirmation trigger that cannot submit a form before client interactivity", () => {
     const markup = renderToStaticMarkup(createElement("form", null,
-      createElement(ConfirmSubmitButton, { confirmation: "Confirme o fechamento do turno." }, "Fechar turno"),
+      createElement(ConfirmSubmitButton, { confirmation: "Confirme o fechamento do turno.", children: "Fechar turno" }),
     ));
     const trigger = markup.match(/<button\b[^>]*>Fechar turno<\/button>/)?.[0];
     expect(trigger).toContain('type="button"');
