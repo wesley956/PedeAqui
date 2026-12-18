@@ -676,8 +676,22 @@ async function verifyTeamActions(owner, store) {
     store_ids: [store.id], expires_at: expiry,
   }).select("id").single());
 
+  const secondStore = await read(admin.from("stores").insert({
+    organization_id, name: "Unidade adicional", slug: `equipe-${unique}`, status: "active",
+  }).select("id").single());
+
   await openFixturePage(owner, "/equipe");
   await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Equipe", level: 1 }), "Equipe");
+  const storeInputs = owner.locator('input[name="storeIds"]');
+  const storeIds = await storeInputs.evaluateAll(inputs => inputs.map(input => input.id));
+  assert.equal(storeIds.length, 2);
+  assert.equal(new Set(storeIds).size, 2);
+  const secondCheckbox = storeInputs.and(owner.locator(`input[value="${secondStore.id}"]`));
+  const wasChecked = await secondCheckbox.isChecked();
+  await owner.getByText("Unidade adicional", { exact: true }).last().click();
+  assert.equal(await secondCheckbox.isChecked(), !wasChecked, "Second store label did not toggle its own input");
+  checks.distinctStoreFieldLabels = true;
+  console.log("FORM_FIELD_LABELS_OK");
   const memberCard = owner.locator("article").filter({ hasText: name });
   await memberCard.getByText(email, { exact: true }).waitFor();
   const inviteCard = owner.locator("article").filter({ hasText: inviteEmail });
