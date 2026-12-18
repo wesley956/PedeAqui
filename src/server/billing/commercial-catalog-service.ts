@@ -1,6 +1,7 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
+import { BUSINESS_TYPES, MODULE_CATALOG, MODULE_KEYS, type ModuleKey } from "@/modules/module-catalog";
 
 export const PUBLIC_PLAN_KEYS = ["essential", "professional", "management"] as const;
 export type PublicPlanKey = (typeof PUBLIC_PLAN_KEYS)[number];
@@ -26,6 +27,28 @@ export type CommercialModule = {
 
 const FALLBACK_TRIAL_DAYS = 15;
 
+const highlightOrder: Record<PublicPlanKey, readonly ModuleKey[]> = {
+  essential: ["catalog", "orders", "customers", "dashboard", "settings"],
+  professional: ["catalog", "orders", "deliveries", "production", "conversations", "driver"],
+  management: ["pdv", "cash", "finance", "inventory", "purchases", "team"],
+};
+
+type FeatureRelation = { key: string; name: string; active: boolean };
+
+function displayedModules(planKey: PublicPlanKey, features: readonly FeatureRelation[]) {
+  const names = new Map(features.filter((feature) => feature.active).map((feature) => [feature.key, feature.name]));
+  const preferred = highlightOrder[planKey];
+  const modules = [...preferred, ...MODULE_KEYS.filter((key) => !preferred.includes(key))];
+  return modules.flatMap((key) => {
+    const name = names.get(`module.${key}`);
+    if (!name) return [];
+    const businessTypes = MODULE_CATALOG[key].supportedBusinessTypes;
+    if (businessTypes.length === BUSINESS_TYPES.length) return [name];
+    const businessNames = { restaurant: "restaurantes", gas: "revendas de gás", generic_commerce: "comércios em geral" };
+    return [`${name} (${businessTypes.map((type) => businessNames[type]).join(", ")})`];
+  });
+}
+
 function isPublicPlanKey(value: string): value is PublicPlanKey {
   return (PUBLIC_PLAN_KEYS as readonly string[]).includes(value);
 }
@@ -43,32 +66,42 @@ export class CommercialCatalogService {
     const admin = createAdminClient();
     const { data: plans, error } = await admin
       .from("plans")
-      .select("id,key,name,description,monthly_price_cents,currency,position,metadata")
+      .select("id,key,name,description,monthly_price_cents,currency,position,current_version_id")
       .eq("active", true)
       .in("key", [...PUBLIC_PLAN_KEYS])
       .order("position", { ascending: true });
 
     if (error) throw new Error(`commercial_catalog_plans:${error.message}`);
 
-    const ids = (plans ?? []).map((plan) => plan.id);
-    const { data: featureRows, error: featureError } = ids.length
-      ? await admin
-          .from("plan_features")
-          .select("plan_id,enabled,features(name)")
-          .in("plan_id", ids)
-          .eq("enabled", true)
-      : { data: [], error: null };
+    const versionIds = (plans ?? []).flatMap((plan) => plan.current_version_id ? [plan.current_version_id as string] : []);
+    const unversionedIds = (plans ?? []).filter((plan) => !plan.current_version_id).map((plan) => plan.id);
+    const [published, legacy] = await Promise.all([
+      versionIds.length
+        ? admin.from("plan_version_features").select("plan_version_id,features(key,name,active)")
+          .in("plan_version_id", versionIds).eq("enabled", true)
+        : { data: [], error: null },
+      unversionedIds.length
+        ? admin.from("plan_features").select("plan_id,features(key,name,active)")
+          .in("plan_id", unversionedIds).eq("enabled", true)
+        : { data: [], error: null },
+    ]);
 
-    if (featureError) throw new Error(`commercial_catalog_features:${featureError.message}`);
+    if (published.error || legacy.error) {
+      throw new Error(`commercial_catalog_features:${published.error?.message ?? legacy.error?.message}`);
+    }
 
-    const featuresByPlan = new Map<string, string[]>();
-    for (const row of featureRows ?? []) {
-      const relation = row.features as unknown as { name?: string } | { name?: string }[] | null;
-      const featureName = Array.isArray(relation) ? relation[0]?.name : relation?.name;
-      if (!featureName) continue;
-      const current = featuresByPlan.get(row.plan_id) ?? [];
-      current.push(featureName);
-      featuresByPlan.set(row.plan_id, current);
+    const featuresBySource = new Map<string, FeatureRelation[]>();
+    const rows = [
+      ...(published.data ?? []).map((row) => ({ source: row.plan_version_id, features: row.features })),
+      ...(legacy.data ?? []).map((row) => ({ source: row.plan_id, features: row.features })),
+    ];
+    for (const row of rows) {
+      const relation = row.features as unknown as FeatureRelation | FeatureRelation[] | null;
+      const feature = Array.isArray(relation) ? relation[0] : relation;
+      if (!feature) continue;
+      const current = featuresBySource.get(row.source) ?? [];
+      current.push(feature);
+      featuresBySource.set(row.source, current);
     }
 
     return (plans ?? [])
@@ -81,7 +114,7 @@ export class CommercialCatalogService {
         monthlyPriceCents: plan.monthly_price_cents,
         currency: plan.currency ?? "BRL",
         featured: plan.key === "professional",
-        features: featuresByPlan.get(plan.id) ?? [],
+        features: displayedModules(plan.key, featuresBySource.get(plan.current_version_id || plan.id) ?? []),
       }));
   }
 

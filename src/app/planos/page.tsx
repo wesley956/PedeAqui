@@ -66,6 +66,14 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
               <ul className={styles.planFeatureList}>
                 {plan.features.slice(0, 6).map((feature) => <li key={feature}>{feature}</li>)}
               </ul>
+              {plan.features.length > 6 ? (
+                <details>
+                  <summary>Todos os módulos do plano {plan.name}</summary>
+                  <ul className={styles.planFeatureList}>
+                    {plan.features.slice(6).map((feature) => <li key={feature}>{feature}</li>)}
+                  </ul>
+                </details>
+              ) : null}
               <div className={styles.planCta}>
                 <Link href={withSignupAttribution(`/cadastro?plan=${plan.key}`, attribution)} className={plan.featured ? styles.primaryButton : styles.secondaryButton}>Começar {trialDays} dias grátis</Link>
               </div>
