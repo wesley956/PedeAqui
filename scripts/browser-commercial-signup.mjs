@@ -700,6 +700,31 @@ async function verifyTeamActions(owner, store) {
   console.log("TEAM_ACTIONS_OK", JSON.stringify(checks.teamActions));
 }
 
+async function verifyGrowthOverview(owner, store) {
+  const scope = { organization_id: store.organization_id, store_id: store.id };
+  const scheduled_at = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  await read(admin.from("campaigns").insert([
+    { ...scope, name: "Campanha rascunho", status: "draft" },
+    { ...scope, name: "Campanha agendada", status: "scheduled", scheduled_at },
+    { ...scope, name: "Campanha pausada", status: "scheduled", scheduled_at, paused_at: new Date().toISOString() },
+  ]));
+  await openFixturePage(owner, "/crescimento");
+  await waitForOperatorControl(owner, owner.getByRole("heading", { name: "Crescimento", level: 1, exact: true }), "Crescimento");
+  const metric = owner.getByText("Campanhas agendadas ou em execução", { exact: true }).locator("..");
+  assert.equal(await metric.locator("strong").textContent(), "1");
+  await owner.getByRole("link", { name: "Campanhas", exact: true }).click();
+  await owner.getByText("1 agendada ou em execução", { exact: true }).waitFor();
+  await owner.locator("article").filter({ hasText: "Campanha pausada" }).getByText("Pausada", { exact: true }).waitFor();
+  await owner.locator("article").filter({ hasText: "Campanha rascunho" }).getByText("Rascunho", { exact: true }).waitFor();
+  await owner.getByRole("link", { name: "Fidelidade", exact: true }).click();
+  await owner.locator("summary").filter({ hasText: "Editar regras de fidelidade" }).press("Enter");
+  await owner.getByRole("checkbox", { name: "Ativar cashback", exact: true }).waitFor();
+  await owner.getByRole("textbox", { name: "Percentual de cashback por compra", exact: true }).waitFor();
+  await owner.getByRole("textbox", { name: "Valor da compra por ponto", exact: true }).waitFor();
+  checks.growthOverview = { scheduledCountMatchesStatuses: true, loyaltyFieldsHaveSeparateLabels: true };
+  console.log("GROWTH_OVERVIEW_OK", JSON.stringify(checks.growthOverview));
+}
+
 async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
   const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
   try {
@@ -772,7 +797,10 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
     }
     checks.deniedPlanRoutes ??= {};
     checks.deniedPlanRoutes[`${fixture}:${entryPlanKey}`] = denied.map(([, path]) => path);
-    if (businessType === "restaurant" && planKey === "management") await verifyTeamActions(owner, store);
+    if (businessType === "restaurant" && planKey === "management") {
+      await verifyTeamActions(owner, store);
+      await verifyGrowthOverview(owner, store);
+    }
     return enabled;
   } finally {
     await owner.context().close();
