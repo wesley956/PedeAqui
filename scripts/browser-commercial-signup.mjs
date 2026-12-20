@@ -762,6 +762,55 @@ async function verifyGrowthOverview(owner, store) {
   console.log("GROWTH_OVERVIEW_OK", JSON.stringify(checks.growthOverview));
 }
 
+async function verifyPendingModuleRequest(owner, store) {
+  const organizationId = store.organization_id;
+  const subscriptions = () => read(admin.from("organization_subscriptions")
+    .select("id,agreed_price_cents,plan_version_id").eq("organization_id", organizationId).single());
+  const financeModules = () => read(admin.from("store_modules")
+    .select("enabled").eq("organization_id", organizationId).eq("store_id", store.id).eq("module_key", "finance"));
+  const before = await subscriptions();
+  assert.ok((await financeModules()).every(module => !module.enabled));
+
+  await owner.goto(`${app}/financeiro`, { waitUntil: "domcontentloaded" });
+  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance" && url.searchParams.get("reason") === "not_in_plan");
+  const configure = owner.getByRole("link", { name: "Configurar módulos", exact: true });
+  assert.match(await configure.getAttribute("href"), /module=finance/);
+  await configure.click();
+  const finance = owner.getByRole("article", { name: "Financeiro", exact: true });
+  await owner.waitForFunction(() => document.activeElement?.id === "resource-finance");
+  assert.equal(await finance.getByRole("button", { name: "Ativar", exact: true }).count(), 0);
+  await Promise.all([
+    owner.waitForURL(url => url.pathname === "/configuracoes/modulos" && (url.searchParams.has("success") || url.searchParams.has("error"))),
+    finance.getByRole("button", { name: "Solicitar ativação", exact: true }).click(),
+  ]);
+  const outcome = new URL(owner.url()).searchParams;
+  assert.equal(outcome.get("success"), "request_created", `Addon request outcome: ${outcome.get("error") ?? "unknown"}`);
+  await owner.getByRole("status").filter({ hasText: "Solicitação enviada." }).waitFor();
+  await finance.getByText("Solicitação enviada", { exact: true }).waitFor();
+
+  const request = await read(admin.from("subscription_change_requests").select("id,status,requested_store_id,proposed_base_price_cents,proposed_addons_price_cents,proposed_total_price_cents")
+    .eq("organization_id", organizationId).eq("subscription_id", before.id).eq("change_type", "add_on").single());
+  assert.equal(request.status, "draft");
+  assert.equal(request.requested_store_id, store.id);
+  assert.ok(request.proposed_addons_price_cents > 0);
+  assert.equal(request.proposed_total_price_cents, request.proposed_base_price_cents + request.proposed_addons_price_cents);
+  assert.deepEqual(await subscriptions(), before);
+  assert.deepEqual(await read(admin.from("subscription_addons").select("id").eq("subscription_id", before.id)), []);
+  assert.ok((await financeModules()).every(module => !module.enabled));
+
+  await owner.goto(`${app}/financeiro`, { waitUntil: "domcontentloaded" });
+  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance" && url.searchParams.get("reason") === "not_in_plan");
+  const otherStore = await read(admin.from("stores").insert({
+    organization_id: organizationId, name: "Outra loja de teste", slug: `outro-recurso-${unique}`, status: "active",
+  }).select("id").single());
+  await read(admin.from("subscription_change_requests").update({ requested_store_id: otherStore.id })
+    .eq("organization_id", organizationId).eq("id", request.id).select("id").single());
+  await openFixturePage(owner, "/configuracoes/modulos");
+  await finance.getByRole("button", { name: "Solicitar ativação", exact: true }).waitFor();
+  checks.pendingModuleRequest = { draftOnly: true, priceUnchanged: true, routesRemainDenied: true, scopedToStore: true };
+  console.log("PENDING_MODULE_REQUEST_OK", JSON.stringify(checks.pendingModuleRequest));
+}
+
 async function verifyPlanEntitlements(browser, businessType, planKey, expectedModules, entryPlanKey = planKey) {
   const { owner, store, subscription } = await signupFixture(browser, planKey, businessType, entryPlanKey);
   try {
@@ -834,6 +883,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
     }
     checks.deniedPlanRoutes ??= {};
     checks.deniedPlanRoutes[`${fixture}:${entryPlanKey}`] = denied.map(([, path]) => path);
+    if (businessType === "restaurant" && planKey === "essential" && entryPlanKey === planKey) await verifyPendingModuleRequest(owner, store);
     if (businessType === "restaurant" && planKey === "management") {
       await verifyTeamActions(owner, store);
       await verifyGrowthOverview(owner, store);
