@@ -779,14 +779,21 @@ async function verifyPendingModuleRequest(owner, store) {
   const finance = owner.getByRole("article", { name: "Financeiro", exact: true });
   await owner.waitForFunction(() => document.activeElement?.id === "resource-finance");
   assert.equal(await finance.getByRole("button", { name: "Ativar", exact: true }).count(), 0);
-  await finance.getByRole("button", { name: "Solicitar ativação", exact: true }).click();
+  await Promise.all([
+    owner.waitForURL(url => url.pathname === "/configuracoes/modulos" && (url.searchParams.has("success") || url.searchParams.has("error"))),
+    finance.getByRole("button", { name: "Solicitar ativação", exact: true }).click(),
+  ]);
+  const outcome = new URL(owner.url()).searchParams;
+  assert.equal(outcome.get("success"), "request_created", `Addon request outcome: ${outcome.get("error") ?? "unknown"}`);
   await owner.getByRole("status").filter({ hasText: "Solicitação enviada." }).waitFor();
   await finance.getByText("Solicitação enviada", { exact: true }).waitFor();
 
-  const request = await read(admin.from("subscription_change_requests").select("id,status,requested_store_id")
+  const request = await read(admin.from("subscription_change_requests").select("id,status,requested_store_id,proposed_base_price_cents,proposed_addons_price_cents,proposed_total_price_cents")
     .eq("organization_id", organizationId).eq("subscription_id", before.id).eq("change_type", "add_on").single());
   assert.equal(request.status, "draft");
   assert.equal(request.requested_store_id, store.id);
+  assert.ok(request.proposed_addons_price_cents > 0);
+  assert.equal(request.proposed_total_price_cents, request.proposed_base_price_cents + request.proposed_addons_price_cents);
   assert.deepEqual(await subscriptions(), before);
   assert.deepEqual(await read(admin.from("subscription_addons").select("id").eq("subscription_id", before.id)), []);
   assert.ok((await financeModules()).every(module => !module.enabled));
