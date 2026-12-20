@@ -1652,6 +1652,7 @@ async function verifyCashDining(browser) {
     assert.equal((await shift()).status, "open");
     await operator.getByLabel("Dinheiro contado").fill("50,00");
     const close = operator.getByRole("button", { name: "Conferir e fechar turno", exact: true });
+    await waitForOperatorControl(operator, close.and(operator.locator("button:enabled")), "Conferir e fechar turno");
     await close.press("Enter");
     const dialog = operator.getByRole("dialog", { name: "Conferir e fechar turno?" });
     await dialog.getByRole("button", { name: "Voltar", exact: true }).press("Enter");
