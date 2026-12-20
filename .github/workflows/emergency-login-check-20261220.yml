@@ -1,0 +1,58 @@
+name: Emergency authenticated-path diagnosis
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-login-check-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production-vps
+    steps:
+      - name: Inspect sanitized access and application errors
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -eu
+          active=pedeaqui-production-ready
+          ip=43.166.67.208
+          port=$(docker inspect "$active" --format '{{(index (index .HostConfig.PortBindings "3000/tcp") 0).HostPort}}')
+          echo "CURRENT_PORT=$port"
+          echo "IP_VHOST_UPSTREAM"
+          grep -E '^[[:space:]]*proxy_pass[[:space:]]' /etc/nginx/sites-available/pedeaqui-emergency-ip
+          echo "ACCESS_LOG_SUMMARY"
+          python3 - <<'PY'
+          import re, glob, collections, os
+          for f in glob.glob('/var/log/nginx/*access*'):
+              if not f.endswith('.log'): continue
+              with open(f,errors='replace') as stream: lines=collections.deque(stream,maxlen=3000)
+              matched=[]
+              for line in lines:
+                  m=re.search(r'\[([^\]]+)\]\s+"(GET|POST|HEAD)\s+(/[^ ?"]*)(?:\?[^ ]*)?\s+HTTP/[^"]+"\s+(\d{3})',line)
+                  if m and re.match(r'^/(?:login|pedidos|dashboard|pdv|api/health|assinatura|onboarding|auth)(?:/|$)',m[3]):
+                      matched.append(f"{m[1]} {m[2]} {m[3].split('/')[1]} HTTP {m[4]}")
+              print(os.path.basename(f)); print('\n'.join(matched[-50:]))
+          PY
+          echo "APP_ERROR_PATTERN_COUNTS"
+          docker logs --since 12m "$active" 2>&1 | python3 -c 'import re,sys,collections; text=sys.stdin.read(); pats={"server_action_origin_mismatch":r"(?i)(?:origin.*does not match|does not match.*origin|invalid server actions request|x-forwarded-host.*origin)","failed_server_action":r"(?i)(?:failed to find server action|failed to forward action|server action.*(?:error|failed))","fetch_failed":r"(?i)(?:fetch failed|fetch error)","dns_failure":r"(?i)(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)","auth_error":r"(?i)(?:AuthApiError|auth_unavailable|invalid_credentials)","database_error":r"(?i)(?:PostgrestError|database error)","type_error":r"(?i)TypeError","request_timeout":r"(?i)(?:timeout|ETIMEDOUT)","next_redirect":r"NEXT_REDIRECT","application_error":r"(?i)(?:uncaught|unhandled|internal server error)"}; print({key:len(re.findall(p,text)) for key,p in pats.items()})'
+          echo "NGINX_ERROR_PATTERN_COUNTS"
+          tail -n 500 /var/log/nginx/error.log 2>/dev/null | python3 -c 'import re,sys; t=sys.stdin.read(); print({p:len(re.findall(p,t,re.I)) for p in ["upstream timed out","connection refused","upstream prematurely closed","connect\(\) failed","permission denied","too large header","SSL_do_handshake"]})'
+          for path in /login /pedidos /dashboard /pdv; do
+            curl -sS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 12 -w "IP_PATH $path=%{http_code} REDIR=%{redirect_url}\n" "https://$ip$path"
+          done
+          REMOTE
