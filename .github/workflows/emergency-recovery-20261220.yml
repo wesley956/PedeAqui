@@ -1,0 +1,107 @@
+name: Emergency PedeAqui recovery
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-recovery-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  recover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production-vps
+    steps:
+      - name: Check public endpoint
+        shell: bash
+        run: |
+          set +e
+          curl -sS -o /dev/null --connect-timeout 5 --max-time 12 -w 'PUBLIC_BEFORE=%{http_code}\n' https://pedeaqui.pp.ua/api/health
+      - name: Diagnose and restore existing runtime only
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" && test -n "$VPS_HOST"
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          exec 9>/run/lock/pedeaqui-deploy.lock
+          flock -n 9 || { echo "BLOCKED: active deployment"; exit 1; }
+          echo "VPS_SSH_OK"
+          df -h / /var/lib/containerd /opt/pedeaqui
+          echo "NGINX_STATE=$(systemctl is-active nginx || true)"
+          echo "DOCKER_STATE=$(systemctl is-active docker || true)"
+          active=pedeaqui-production-ready
+          if ! docker info >/dev/null 2>&1; then
+            echo "BLOCKED: Docker daemon inaccessible; no unrelated services modified"
+            exit 1
+          fi
+          docker inspect "$active" --format 'APP_STATE={{.State.Status}} OOM={{.State.OOMKilled}} EXIT={{.State.ExitCode}}'
+          port=$(docker inspect "$active" --format '{{(index (index .HostConfig.PortBindings "3000/tcp") 0).HostPort}}')
+          case "$port" in 3011|3012) ;; *) echo "BLOCKED: unknown production port"; exit 1;; esac
+          local_code() { curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "http://127.0.0.1:$port/api/health" 2>/dev/null || true; }
+          proxy_code() { curl -sS -o /dev/null -w '%{http_code}' --resolve pedeaqui.pp.ua:443:127.0.0.1 --max-time 10 https://pedeaqui.pp.ua/api/health 2>/dev/null || true; }
+          code=$(local_code)
+          echo "APP_HTTP_BEFORE=$code"
+          if [[ "$code" != 200 ]]; then
+            sleep 3
+            code=$(local_code)
+            echo "APP_HTTP_RECHECK=$code"
+            if [[ "$code" != 200 ]]; then
+              free_kb=$(df -Pk /var/lib/containerd | awk 'NR==2 {print $4}')
+              if (( free_kb < 524288 )); then echo "BLOCKED: dangerously low free disk; preserve data"; exit 1; fi
+              state=$(docker inspect "$active" --format '{{.State.Status}}')
+              if [[ "$state" == exited || "$state" == created ]]; then
+                docker start "$active"
+                echo "ACTION=started_existing_production_container"
+              elif [[ "$state" == running && ( "$code" == 000 || "$code" == 5* ) ]]; then
+                docker restart -t 15 "$active"
+                echo "ACTION=restarted_existing_production_container"
+              else
+                echo "BLOCKED: unexpected application state or response"
+                exit 1
+              fi
+              for attempt in $(seq 1 20); do
+                code=$(local_code)
+                [[ "$code" == 200 ]] && break
+                sleep 3
+              done
+            fi
+          fi
+          echo "APP_HTTP_AFTER=$code"
+          [[ "$code" == 200 ]] || { echo "BLOCKED: application remains unhealthy"; exit 1; }
+          before=$(proxy_code)
+          echo "NGINX_HTTP_BEFORE=$before"
+          if [[ "$before" != 200 ]]; then
+            nginx -t
+            if ! systemctl is-active --quiet nginx; then
+              systemctl start nginx
+              echo "ACTION=started_existing_nginx_service"
+            elif [[ "$before" == 502 || "$before" == 503 || "$before" == 504 || "$before" == 000 ]]; then
+              systemctl reload nginx
+              echo "ACTION=reloaded_existing_nginx_config"
+            fi
+          fi
+          after=$(proxy_code)
+          echo "NGINX_HTTP_AFTER=$after"
+          [[ "$after" == 200 ]] || { echo "BLOCKED: local TLS/proxy not healthy"; exit 1; }
+          echo "LOCAL_RECOVERY_OK"
+          REMOTE
+      - name: Confirm public endpoint
+        if: always()
+        shell: bash
+        run: |
+          set -e
+          for path in /api/health /login; do
+            curl -fsS -o /dev/null --connect-timeout 8 --max-time 20 -w "PUBLIC_AFTER ${path}=%{http_code}\n" "https://pedeaqui.pp.ua${path}"
+          done
