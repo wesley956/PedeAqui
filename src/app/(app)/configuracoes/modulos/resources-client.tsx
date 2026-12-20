@@ -12,6 +12,7 @@ export type ResourceItem = {
   enabled: boolean;
   core: boolean;
   canActivate: boolean;
+  canRequest: boolean;
   availabilityLabel: string | null;
   dependencies: string[];
   monthlyPriceCents: number | null;
@@ -59,7 +60,7 @@ function ResourceRow({ resource, highlighted }: { resource: ResourceItem; highli
   const targetEnabled = !resource.enabled;
   useEffect(() => { if (state.status === "success") router.refresh(); }, [state.status, router]);
 
-  const sellableRequest = !resource.enabled && !resource.canActivate && resource.monthlyPriceCents != null;
+  const sellableRequest = !resource.enabled && resource.canRequest;
   const resourceId = `resource-${resource.key}`;
   return <article id={resourceId} className={styles.resource} data-highlighted={highlighted || undefined} tabIndex={highlighted ? -1 : undefined} aria-labelledby={`${resourceId}-title`}>
     <div className={styles.resourceMain}>

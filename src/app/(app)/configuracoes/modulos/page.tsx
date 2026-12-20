@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CORE_MODULE_KEYS, MODULE_CATALOG, MODULE_KEYS, isModuleKey, moduleLabel } from "@/modules/module-catalog";
+import { PERMISSIONS } from "@/server/access/permissions";
 import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { CommercialCatalogService } from "@/server/billing/commercial-catalog-service";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -62,7 +63,11 @@ export default async function ModulesSettingsPage({ searchParams }: { searchPara
     const enabled = snapshot.enabledModuleKeys.has(key);
     const core = CORE_MODULE_KEYS.includes(key);
     const availability = snapshot.availability[key];
-    const blockedActivation = !enabled && (availability.reason === "not_in_plan" || availability.reason === "not_supported_by_profile" || availability.reason === "permission_denied");
+    const inPlan = snapshot.entitlementAllowedByModule.get(key) !== false;
+    const reason = inPlan ? availability.reason : "not_in_plan";
+    const blockedActivation = !enabled && (!inPlan || reason === "not_supported_by_profile" || reason === "permission_denied");
+    const monthlyPriceCents = prices.get(key) ?? null;
+    const canRequest = !inPlan && monthlyPriceCents !== null && snapshot.permissionKeys.includes(PERMISSIONS.ORGANIZATION_MANAGE);
     return [{
       key,
       label: moduleLabel(key, snapshot.businessType),
@@ -70,9 +75,10 @@ export default async function ModulesSettingsPage({ searchParams }: { searchPara
       enabled,
       core,
       canActivate: !blockedActivation,
-      availabilityLabel: availabilityLabel(availability.reason),
+      availabilityLabel: availabilityLabel(reason),
       dependencies: definition.dependencies.map((dependency) => moduleLabel(dependency, snapshot.businessType)),
-      monthlyPriceCents: prices.get(key) ?? null,
+      monthlyPriceCents,
+      canRequest,
       requestPending: pendingKeys.has(key),
     }];
   });
