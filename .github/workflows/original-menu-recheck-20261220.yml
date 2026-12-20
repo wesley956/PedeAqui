@@ -1,0 +1,38 @@
+name: Validate original and emergency public routes
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/original-menu-recheck-20261220.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Validate live public routes without creating orders
+        shell: bash
+        run: |
+          set +e
+          for origin in https://pedeaqui.pp.ua https://43.166.67.208; do
+            echo "ORIGIN=$origin"
+            for path in /api/health /login /m/jack-cones; do
+              echo "PATH=$path"
+              tmp=$(mktemp)
+              curl -sS --connect-timeout 8 --max-time 20 -o "$tmp" -w 'HTTP=%{http_code} effective=%{url_effective}\n' "$origin$path"
+              if [ "$path" = /m/jack-cones ]; then
+                python3 - "$tmp" <<'PY'
+          import re,sys,html
+          body=open(sys.argv[1],errors='replace').read()
+          t=re.search(r'<title[^>]*>(.*?)</title>',body,re.I|re.S)
+          print("TITLE",html.unescape(t[1].strip())[:150] if t else "none")
+          print("BODY_BYTES",len(body))
+          print("JACK_TOKEN",bool(re.search("jack",body,re.I)))
+          print("MENU_TOKEN",bool(re.search("card[aá]pio|produtos|menu|categorias",body,re.I)))
+          print("ERROR_TOKEN",bool(re.search("cardápio não encontrado|loja não encontrada|cardápio indisponível|404: This page could not be found",body,re.I)))
+          PY
+              fi
+              rm -f "$tmp"
+            done
+          done
+          echo CHECK_DONE
