@@ -1,0 +1,30 @@
+name: Emergency DNS diagnosis
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-dns-20261220.yml]
+permissions:
+  contents: read
+jobs:
+  dns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Public origin and DNS queries
+        shell: bash
+        run: |
+          set +e
+          echo 'PUBLIC_ORIGIN_TEST_NO_DNS'
+          curl -sS --resolve pedeaqui.pp.ua:443:43.166.67.208 --connect-timeout 8 --max-time 15 -o /dev/null -w 'DIRECT_ORIGIN_HTTP=%{http_code}\n' https://pedeaqui.pp.ua/api/health
+          echo 'RECURSIVE_QUERY'
+          for server in 1.1.1.1 8.8.8.8 9.9.9.9; do
+            echo "resolver=$server"
+            dig +time=3 +tries=1 @"$server" pedeaqui.pp.ua. A +noall +answer +comments +authority
+            dig +time=3 +tries=1 @"$server" pedeaqui.pp.ua. NS +noall +answer +comments +authority
+          done
+          echo 'AUTHORITATIVE_QUERY'
+          for server in ns10.uadns.com ns11.uadns.com ns12.uadns.com; do
+            echo "nameserver=$server"
+            dig +time=3 +tries=1 @"$server" pedeaqui.pp.ua. A +norecurse +noall +answer +comments +authority
+          done
+          echo 'DNS_DONE'
