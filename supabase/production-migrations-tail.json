@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-12-11",
+  "capturedAt": "2026-12-20",
   "migrations": [
     [
       "20260823090844",
@@ -584,6 +584,10 @@
     [
       "20261211225430",
       "customer_attention_scoped_lookup"
+    ],
+    [
+      "20261220135413",
+      "financial_report_daily_cashflow"
     ]
   ]
 }
