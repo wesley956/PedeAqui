@@ -749,7 +749,7 @@ async function verifyPendingModuleRequest(owner, store) {
   assert.ok((await financeModules()).every(module => !module.enabled));
 
   await owner.goto(`${app}/financeiro`, { waitUntil: "domcontentloaded" });
-  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance");
+  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance" && url.searchParams.get("reason") === "not_in_plan");
   const configure = owner.getByRole("link", { name: "Configurar módulos", exact: true });
   assert.match(await configure.getAttribute("href"), /module=finance/);
   await configure.click();
@@ -769,7 +769,7 @@ async function verifyPendingModuleRequest(owner, store) {
   assert.ok((await financeModules()).every(module => !module.enabled));
 
   await owner.goto(`${app}/financeiro`, { waitUntil: "domcontentloaded" });
-  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance");
+  await owner.waitForURL(url => url.pathname === "/recurso-indisponivel" && url.searchParams.get("module") === "finance" && url.searchParams.get("reason") === "not_in_plan");
   const otherStore = await read(admin.from("stores").insert({
     organization_id: organizationId, name: "Outra loja de teste", slug: `outro-recurso-${unique}`, status: "active",
   }).select("id").single());
