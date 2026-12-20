@@ -1,0 +1,94 @@
+name: Emergency login proxy repair
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-login-repair-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-vps
+    steps:
+      - name: Fix temporary proxy response header capacity and verify
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          exec 9>/run/lock/pedeaqui-deploy.lock
+          flock -n 9 || { echo "BLOCKED: other deployment"; exit 1; }
+          ip=43.166.67.208
+          config=/etc/nginx/sites-available/pedeaqui-emergency-ip
+          test -f "$config"
+          echo "ORIGINAL_BUFFER_SETTINGS"
+          grep -E '^[[:space:]]*(proxy_buffer_size|proxy_buffers|proxy_busy_buffers_size|proxy_buffering|large_client_header_buffers|proxy_read_timeout)[[:space:]]' /etc/nginx/sites-available/pedeaqui || true
+          echo "HEADER_OVERFLOW_EVENTS"
+          python3 - <<'PY'
+          import glob,re,collections,os
+          for f in glob.glob('/var/log/nginx/*error*.log'):
+              try:
+                  with open(f,errors='replace') as stream: lines=collections.deque(stream,maxlen=5000)
+              except OSError: continue
+              c=collections.Counter()
+              for line in lines:
+                  if 'upstream sent too big header' in line: c['upstream_header_overflow']+=1
+                  if 'upstream prematurely closed connection' in line: c['upstream_closed']+=1
+                  if 'upstream timed out' in line: c['upstream_timeout']+=1
+                  if 'client sent too large header' in line: c['client_header_overflow']+=1
+              print(os.path.basename(f),dict(c))
+          PY
+          backup=$(mktemp /opt/pedeaqui/emergency-ip-20261220/nginx-before-login-fix.XXXXXX)
+          cp -p "$config" "$backup"
+          rollback() {
+            rc=$?
+            trap - ERR
+            cp -p "$backup" "$config"
+            nginx -t && systemctl reload nginx
+            echo "LOGIN_PROXY_FIX_ROLLED_BACK"
+            exit "$rc"
+          }
+          trap rollback ERR
+          python3 - "$config" <<'PY'
+          from pathlib import Path
+          import sys
+          p=Path(sys.argv[1])
+          s=p.read_text()
+          target='        proxy_read_timeout 120s;'
+          assert s.count(target)==1
+          assert 'proxy_buffer_size' not in s
+          s=s.replace(target,target+'\n        proxy_buffer_size 64k;\n        proxy_buffers 8 64k;\n        proxy_busy_buffers_size 128k;')
+          outer='    client_max_body_size 16m;'
+          assert s.count(outer)==1
+          s=s.replace(outer,outer+'\n    large_client_header_buffers 4 64k;')
+          p.write_text(s)
+          PY
+          nginx -t
+          systemctl reload nginx
+          sleep 3
+          for path in /api/health /login; do
+            curl -fsS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 15 -w "FALLBACK_HTTP $path=%{http_code}\n" "https://$ip$path"
+            curl -fsS -o /dev/null --resolve pedeaqui.pp.ua:443:127.0.0.1 --max-time 15 -w "ORIGINAL_HTTP $path=%{http_code}\n" "https://pedeaqui.pp.ua$path"
+          done
+          echo "ACTIVE_FALLBACK_BUFFER_SETTINGS"
+          nginx -T 2>/dev/null | awk '/^# configuration file /{infile=($0 ~ /sites-enabled\/pedeaqui-emergency-ip:/)} infile && /proxy_buffer_size|proxy_buffers|proxy_busy_buffers_size|large_client_header_buffers/{print}'
+          trap - ERR
+          echo "LOGIN_PROXY_FIX_OK"
+          REMOTE
+      - name: Confirm public HTTPS login
+        run: |
+          curl -fsS -o /dev/null --connect-timeout 8 --max-time 20 -w 'PUBLIC_LOGIN_HTTP=%{http_code}\n' https://43.166.67.208/login
