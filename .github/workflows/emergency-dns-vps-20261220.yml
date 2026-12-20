@@ -1,0 +1,50 @@
+name: Check DNS from production VPS
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-dns-vps-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  dns:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production-vps
+    steps:
+      - name: Inspect DNS only from VPS
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set +e
+          for domain in pedeaqui.pp.ua www.pedeaqui.pp.ua nic.ua example.com; do
+            echo "SYSTEM_DNS=$domain"
+            timeout 8 getent ahostsv4 "$domain" | head -3
+          done
+          if command -v dig >/dev/null; then
+            for server in 1.1.1.1 8.8.8.8 ns10.uadns.com ns11.uadns.com ns12.uadns.com; do
+              echo "DNS_SERVER=$server"
+              dig +time=2 +tries=1 @"$server" pedeaqui.pp.ua. A +noall +answer +comments +authority
+            done
+          fi
+          echo "DOH_QUERY"
+          for domain in pedeaqui.pp.ua www.pedeaqui.pp.ua example.com; do
+            for kind in A NS; do
+              echo "DOMAIN=$domain TYPE=$kind"
+              curl -sS --connect-timeout 5 --max-time 8 --resolve dns.google:443:8.8.8.8 "https://dns.google/resolve?name=$domain&type=$kind" | python3 -c 'import json,sys; data=json.load(sys.stdin); print("DNS_STATUS", data.get("Status"), "ANSWERS", [(a.get("name"),a.get("type"),a.get("data")) for a in data.get("Answer",[])], "AUTHORITY", [(a.get("name"),a.get("type"),a.get("data")) for a in data.get("Authority",[])])'
+            done
+          done
+          echo "VPS_DNS_CHECK_DONE"
+          REMOTE
