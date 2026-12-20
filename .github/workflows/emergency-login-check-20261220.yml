@@ -1,4 +1,4 @@
-name: Emergency authenticated-path diagnosis
+name: Emergency post-fix login validation
 on:
   push:
     branches: [ops/emergency-recovery-20261220]
@@ -48,6 +48,7 @@ jobs:
                       matched.append(f"{m[1]} {m[2]} {m[3].split('/')[1]} HTTP {m[4]}")
               print(os.path.basename(f)); print('\n'.join(matched[-50:]))
           PY
+          echo "POST_FIX_CHECK_STARTED"
           echo "APP_ERROR_PATTERN_COUNTS"
           docker logs --since 12m "$active" 2>&1 | python3 -c 'import re,sys,collections; text=sys.stdin.read(); pats={"server_action_origin_mismatch":r"(?i)(?:origin.*does not match|does not match.*origin|invalid server actions request|x-forwarded-host.*origin)","failed_server_action":r"(?i)(?:failed to find server action|failed to forward action|server action.*(?:error|failed))","fetch_failed":r"(?i)(?:fetch failed|fetch error)","dns_failure":r"(?i)(?:ENOTFOUND|EAI_AGAIN|getaddrinfo)","auth_error":r"(?i)(?:AuthApiError|auth_unavailable|invalid_credentials)","database_error":r"(?i)(?:PostgrestError|database error)","type_error":r"(?i)TypeError","request_timeout":r"(?i)(?:timeout|ETIMEDOUT)","next_redirect":r"NEXT_REDIRECT","application_error":r"(?i)(?:uncaught|unhandled|internal server error)"}; print({key:len(re.findall(p,text)) for key,p in pats.items()})'
           echo "NGINX_ERROR_PATTERN_COUNTS"
