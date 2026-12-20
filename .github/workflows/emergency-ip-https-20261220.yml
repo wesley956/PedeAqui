@@ -79,10 +79,13 @@ jobs:
           echo "ORIGINAL_BASELINE_OK ACTIVE_PORT=$port"
           install -d -m 700 "$base" "$certdir" "$workdir" "$logdir"
           echo "Installing supported Certbot in isolated venv"
-          python3 -m venv "$base/venv"
-          "$base/venv/bin/python" -m pip --disable-pip-version-check --no-input install --timeout 15 --retries 1 'certbot>=5.4,<6'
+          if [[ ! -x "$base/venv/bin/certbot" ]]; then
+            python3 -m venv "$base/venv"
+            "$base/venv/bin/python" -m pip --disable-pip-version-check --no-input install --timeout 15 --retries 1 'certbot>=5.4,<6'
+          fi
           "$base/venv/bin/certbot" --version
-          install -d -m 755 "$webroot/.well-known/acme-challenge"
+          install -d -m 755 "$webroot" "$webroot/.well-known" "$webroot/.well-known/acme-challenge"
+          chmod 755 "$webroot" "$webroot/.well-known" "$webroot/.well-known/acme-challenge"
           cat > "$config" <<'NGINX_HTTP'
           server {
               listen 80;
@@ -102,7 +105,20 @@ jobs:
           systemctl reload nginx
           printf 'emergency-ip-validation\n' > "$webroot/.well-known/acme-challenge/pedeaqui-check"
           chmod 644 "$webroot/.well-known/acme-challenge/pedeaqui-check"
-          test "$(curl -fsS --max-time 10 -H "Host: $ip" http://127.0.0.1/.well-known/acme-challenge/pedeaqui-check)" = emergency-ip-validation
+          validated=0
+          for attempt in $(seq 1 6); do
+            if [[ "$(curl -fsS --max-time 10 -H "Host: $ip" http://127.0.0.1/.well-known/acme-challenge/pedeaqui-check 2>/dev/null || true)" == emergency-ip-validation ]]; then
+              validated=1
+              break
+            fi
+            sleep 2
+          done
+          if (( ! validated )); then
+            stat -c "%a %U %G %n" "$webroot" "$webroot/.well-known" "$webroot/.well-known/acme-challenge" "$webroot/.well-known/acme-challenge/pedeaqui-check"
+            echo "ACME_HTTP=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 -H "Host: $ip" http://127.0.0.1/.well-known/acme-challenge/pedeaqui-check || true)"
+            grep -F "pedeaqui-check" /var/log/nginx/error.log | tail -3 || true
+            false
+          fi
           rm -f "$webroot/.well-known/acme-challenge/pedeaqui-check"
           echo "ACME_WEBROOT_CHECK_OK"
           "$base/venv/bin/certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --webroot --webroot-path "$webroot" --ip-address "$ip" --cert-name "$certname" --config-dir "$certdir" --work-dir "$workdir" --logs-dir "$logdir"
