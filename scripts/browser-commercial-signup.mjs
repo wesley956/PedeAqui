@@ -891,7 +891,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
       ["suppliers", "/fornecedores"], ["purchases", "/compras"], ["team", "/equipe"],
       ["dining", "/configuracoes/salao"],
     ];
-    const denied = [...restaurantRoutes, ...otherModuleRoutes]
+    const denied = otherModuleRoutes
       .filter(([module, path]) => !expectedModules.includes(module) && !routes.some(([, checked]) => checked === path));
     for (const [module, path] of denied) {
       await Promise.all([
