@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set +e
-          curl -sS -o /dev/null --connect-timeout 5 --max-time 12 -w 'PUBLIC_BEFORE=%{http_code}\n' https://pedeaqui.pp.ua/api/health
+          curl -sS -o /dev/null --connect-timeout 5 --max-time 12 -w 'PUBLIC_BEFORE=%{http_code}\n' https://pedeaqui.pp.ua/api/health || true
       - name: Diagnose and restore existing runtime only
         env:
           SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
