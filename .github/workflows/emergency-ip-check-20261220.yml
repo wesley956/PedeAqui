@@ -1,0 +1,56 @@
+name: Emergency direct-IP HTTPS feasibility
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-ip-check-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production-vps
+    steps:
+      - name: Inspect existing HTTPS setup without changes
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -eu
+          echo "CERTBOT_VERSION"
+          command -v certbot && certbot --version || true
+          if command -v snap >/dev/null; then snap list certbot || true; fi
+          echo "PYTHON"
+          python3 --version
+          python3 -m venv --help >/dev/null && echo VENV_AVAILABLE || true
+          echo "NGINX_VERSION"
+          nginx -v
+          echo "LISTEN_DIRECTIVES"
+          nginx -T 2>/dev/null | awk '/^# configuration file /{f=$0} /^[[:space:]]*(listen|server_name)[[:space:]]/{print f; print}'
+          echo "PRODUCTION_PROXY_DIRECTIVES"
+          grep -E '^[[:space:]]*(listen|server_name|location|proxy_pass|proxy_set_header|proxy_http_version|proxy_redirect|client_max_body_size|ssl_certificate|ssl_certificate_key|return)[[:space:]]' /etc/nginx/sites-available/pedeaqui | sed -E '/proxy_set_header/!b;/proxy_set_header (Host|X-Forwarded-For|X-Forwarded-Proto|X-Real-IP|X-Forwarded-Host|Upgrade|Connection)[[:space:]]/!d'
+          active=pedeaqui-production-ready
+          port=$(docker inspect "$active" --format '{{(index (index .HostConfig.PortBindings "3000/tcp") 0).HostPort}}')
+          case "$port" in 3011|3012) ;; *) exit 1;; esac
+          echo "ACTIVE_PORT=$port"
+          echo "BACKEND LOGIN WITH IP HOST"
+          curl -sS -o /dev/null -w 'IP_HOST_LOGIN_HTTP=%{http_code}\n' --max-time 10 -H 'Host: 43.166.67.208' -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: 43.166.67.208' "http://127.0.0.1:$port/login"
+          echo "BACKEND HEALTH WITH IP HOST"
+          curl -sS -o /dev/null -w 'IP_HOST_HEALTH_HTTP=%{http_code}\n' --max-time 10 -H 'Host: 43.166.67.208' -H 'X-Forwarded-Proto: https' -H 'X-Forwarded-Host: 43.166.67.208' "http://127.0.0.1:$port/api/health"
+          echo "IP_HTTP_LOCAL"
+          curl -sS -o /dev/null -w 'IP_HTTP_LOCAL=%{http_code}\n' --max-time 10 -H 'Host: 43.166.67.208' http://127.0.0.1/ || true
+          REMOTE
+      - name: Confirm port 80 reachable externally
+        run: |
+          curl -sS -o /dev/null --connect-timeout 5 --max-time 10 -w 'PORT80_HTTP=%{http_code}\n' http://43.166.67.208/ || true
