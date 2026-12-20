@@ -1,0 +1,63 @@
+name: Check emergency link and public menu
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-menu-check-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    environment: production-vps
+    steps:
+      - name: Inspect certificate renewal and public menu without orders
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -euo pipefail
+          ip=43.166.67.208
+          certificate=/opt/pedeaqui/emergency-ip-20261220/acme-config/live/pedeaqui-emergency-ip/fullchain.pem
+          openssl x509 -in "$certificate" -noout -dates -checkip "$ip"
+          systemctl is-active pedeaqui-emergency-ip-renew.timer || true
+          systemctl list-timers --all pedeaqui-emergency-ip-renew.timer --no-pager
+          active=pedeaqui-production-ready
+          port=$(docker inspect "$active" --format '{{(index (index .HostConfig.PortBindings "3000/tcp") 0).HostPort}}')
+          echo "CURRENT_PORT=$port"
+          grep -E '^[[:space:]]*proxy_pass[[:space:]]' /etc/nginx/sites-available/pedeaqui-emergency-ip
+          echo "DOMAIN_DNS_QUERY"
+          curl -sS --connect-timeout 5 --max-time 12 --resolve dns.google:443:8.8.8.8 https://dns.google/resolve?name=pedeaqui.pp.ua\&type=A | python3 -c 'import json,sys; data=json.load(sys.stdin); print("STATUS",data.get("Status"),"ANSWERS",[(a.get("type"),a.get("data")) for a in data.get("Answer",[])])' || true
+          echo "PUBLIC_MENU_SLUG"
+          slug=$(python3 - <<'PY'
+          import glob, re, collections, gzip
+          for f in glob.glob('/var/log/nginx/*access*.log*'):
+              try:
+                  op=gzip.open if f.endswith('.gz') else open
+                  with op(f,'rt',errors='replace') as stream: lines=collections.deque(stream,maxlen=20000)
+              except (OSError,EOFError): continue
+              for line in reversed(lines):
+                  m=re.search(r'"GET /m/([a-zA-Z0-9-]*jack[a-zA-Z0-9-]*)(?:[/? ]|$)',line,re.I)
+                  if m:
+                      print(m[1]); raise SystemExit
+          PY
+          )
+          slug=${slug:-jackcone-pizza}
+          echo "MENU_CANDIDATE=$slug"
+          curl -sS --max-time 15 --connect-to "$ip:443:127.0.0.1:443" "https://$ip/m/$slug" -w '\nHTTP_RESULT:%{http_code}\n' | python3 -c 'import sys,re; body=sys.stdin.read(); print("MENU_HTTP", re.findall("HTTP_RESULT:(\\d{3})",body)[-1]); print("JACK_BRAND_PRESENT",bool(re.search(r"jack\\s*cone",body,re.I))); print("NOT_FOUND_MARKER",bool(re.search(r"cardápio não encontrado|loja não encontrada|cardápio indisponível",body,re.I)))'
+          REMOTE
+      - name: Confirm public HTTPS is still responding
+        run: |
+          curl -fsS -o /dev/null --max-time 15 -w 'PUBLIC_IP_HEALTH=%{http_code}\n' https://43.166.67.208/api/health
