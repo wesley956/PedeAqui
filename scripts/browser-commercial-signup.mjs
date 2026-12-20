@@ -202,17 +202,40 @@ function observeTransitions(operator, store, order, transitions) {
 
 async function placeCardPickup(customer, store, { name, phone, method }) {
   await openFixturePage(customer, `/m/${store.slug}`);
-  await customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
-  await customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
-  await customer.getByRole("button", { name: /^Retirada/ }).click();
+  await tabTo(customer, customer.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }));
+  await customer.keyboard.press("Enter");
+  await tabTo(customer, customer.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }));
+  await customer.keyboard.press("Enter");
+  await tabTo(customer, customer.getByRole("button", { name: /^Retirada/ }));
+  await customer.keyboard.press("Enter");
   assert.equal(await customer.locator('input[name="paymentMethod"][value="pix"]').count(), 0);
-  await customer.locator('input[name="phone"]').fill(phone);
-  await customer.locator('input[name="name"]').fill(name);
-  await customer.locator(`input[name="paymentMethod"][value="${method}"]`).check();
-  await customer.getByRole("button", { name: /Calcular total e revisar/ }).click();
+
+  await tabTo(customer, customer.getByRole("textbox", { name: /^WhatsApp\b/ }));
+  await customer.keyboard.type(phone);
+  await tabTo(customer, customer.getByRole("textbox", { name: "Nome", exact: true }));
+  await customer.keyboard.type(name);
+
+  const paymentOptions = customer.locator('input[name="paymentMethod"]:enabled');
+  const selected = paymentOptions.and(customer.locator(":checked"));
+  const cardOption = paymentOptions.and(customer.locator(`input[value="${method}"]`));
+  await tabTo(customer, await selected.count() ? selected : paymentOptions.first());
+  if (await cardOption.evaluate(element => element === document.activeElement)) {
+    await customer.keyboard.press("Space");
+  } else {
+    for (let attempt = 0, count = await paymentOptions.count(); attempt < count && !(await cardOption.isChecked()); attempt++) {
+      await customer.keyboard.press("ArrowRight");
+    }
+  }
+  assert.ok(await cardOption.isChecked(), `Payment ${method} could not be selected with the keyboard`);
+
+  await tabTo(customer, customer.getByRole("button", { name: /Calcular total e revisar/ }));
+  await customer.keyboard.press("Enter");
   await customer.waitForURL(url => url.searchParams.get("erro") === "total_updated");
-  await customer.getByRole("button", { name: /Confirmar pedido/ }).click();
+  await tabTo(customer, customer.getByRole("button", { name: /Confirmar pedido/ }));
+  await customer.keyboard.press("Enter");
   await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  await customer.locator('[aria-label="Progresso do pedido"] [aria-current="step"]').getByText("Pedido recebido", { exact: true }).waitFor();
+  checks.cardCheckoutViaKeyboard = true;
 }
 
 async function verifyCardOrderExit(browser, operator, store, outcome) {
