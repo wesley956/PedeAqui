@@ -121,7 +121,11 @@ jobs:
           fi
           rm -f "$webroot/.well-known/acme-challenge/pedeaqui-check"
           echo "ACME_WEBROOT_CHECK_OK"
-          "$base/venv/bin/certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --webroot --webroot-path "$webroot" --ip-address "$ip" --cert-name "$certname" --config-dir "$certdir" --work-dir "$workdir" --logs-dir "$logdir"
+          if [[ -s "$cert" && -s "$key" ]] && openssl x509 -in "$cert" -noout -checkend 86400 -checkip "$ip" >/dev/null; then
+            echo "REUSING_VALID_EMERGENCY_CERTIFICATE"
+          else
+            "$base/venv/bin/certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --webroot --webroot-path "$webroot" --ip-address "$ip" --cert-name "$certname" --config-dir "$certdir" --work-dir "$workdir" --logs-dir "$logdir"
+          fi
           test -s "$cert" && test -s "$key"
           openssl x509 -noout -in "$cert" -checkip "$ip" -dates
           echo "CERTIFICATE_ISSUED"
@@ -162,6 +166,19 @@ jobs:
           mv "$config.tmp" "$config"
           nginx -t
           systemctl reload nginx
+          ip_ready=0
+          for attempt in $(seq 1 10); do
+            if curl -fsS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 5 "https://$ip/api/health" 2>/dev/null; then
+              ip_ready=1
+              break
+            fi
+            sleep 2
+          done
+          if (( ! ip_ready )); then
+            curl -fsS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 5 "https://$ip/api/health" || true
+            timeout 6 openssl s_client -connect 127.0.0.1:443 -noservername </dev/null 2>/dev/null | openssl x509 -noout -subject -ext subjectAltName || true
+            false
+          fi
           for path in /api/health /login; do
             curl -fsS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 15 -w "IP_LOCAL_TLS $path=%{http_code}\n" "https://$ip$path"
             curl -fsS -o /dev/null --resolve pedeaqui.pp.ua:443:127.0.0.1 --max-time 15 -w "ORIGINAL_LOCAL_TLS $path=%{http_code}\n" "https://pedeaqui.pp.ua$path"
