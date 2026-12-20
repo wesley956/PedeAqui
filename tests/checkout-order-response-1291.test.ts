@@ -63,7 +63,9 @@ describe("successful order response is independent of notification transport (#1
     await expect(createOrderFromCheckoutAction(form())).rejects.toThrow("private database error");
     expect(mocks.captureExperience).not.toHaveBeenCalled();
     expect(mocks.after).toHaveBeenCalledTimes(1);
-    await mocks.after.mock.calls[0][0]();
+    const task = mocks.after.mock.calls[0]?.[0];
+    expect(task).toBeDefined();
+    await task?.();
     expect(mocks.captureExperience).toHaveBeenCalledExactlyOnceWith({ ...scope, userId: null }, {
       eventName: "px.checkout.step",
       outcome: "failure",
