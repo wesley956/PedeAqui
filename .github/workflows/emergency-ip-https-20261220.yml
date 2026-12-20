@@ -1,0 +1,188 @@
+name: Emergency trusted HTTPS access by IP
+on:
+  push:
+    branches: [ops/emergency-recovery-20261220]
+    paths: [.github/workflows/emergency-ip-https-20261220.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  emergency:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production-vps
+    steps:
+      - name: Create isolated trusted HTTPS fallback without changing application
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' <<'REMOTE'
+          set -Eeuo pipefail
+          umask 077
+          exec 9>/run/lock/pedeaqui-deploy.lock
+          flock -n 9 || { echo "BLOCKED: another deployment is in progress"; exit 1; }
+          ip=43.166.67.208
+          active=pedeaqui-production-ready
+          base=/opt/pedeaqui/emergency-ip-20261220
+          name=pedeaqui-emergency-ip
+          config=/etc/nginx/sites-available/$name
+          enabled=/etc/nginx/sites-enabled/$name
+          webroot=/var/www/$name
+          service=/etc/systemd/system/$name-renew.service
+          timer=/etc/systemd/system/$name-renew.timer
+          certdir=$base/acme-config
+          workdir=$base/acme-work
+          logdir=$base/acme-logs
+          certname=$name
+          cert=$certdir/live/$certname/fullchain.pem
+          key=$certdir/live/$certname/privkey.pem
+          created=0
+          timer_created=0
+          rollback() {
+            rc=$?
+            trap - ERR
+            set +e
+            if (( timer_created )); then
+              systemctl disable --now "$name-renew.timer"
+              rm -f "$service" "$timer"
+              systemctl daemon-reload
+            fi
+            if (( created )); then
+              rm -f "$enabled" "$config"
+              nginx -t && systemctl reload nginx
+            fi
+            echo "FALLBACK_FAILED_AND_NGINX_RESTORED rc=$rc"
+            exit "$rc"
+          }
+          trap rollback ERR
+          test ! -e "$config" && test ! -e "$enabled" && test ! -e "$service" && test ! -e "$timer"
+          nginx -t
+          if nginx -T 2>/dev/null | grep -E '^[[:space:]]*listen[[:space:]]+([^;]*:)?443[[:space:]][^;]*default_server' >/dev/null; then
+            echo "BLOCKED: existing explicit TLS default must be preserved"
+            exit 1
+          fi
+          port=$(docker inspect "$active" --format '{{(index (index .HostConfig.PortBindings "3000/tcp") 0).HostPort}}')
+          case "$port" in 3011|3012) ;; *) echo "BLOCKED: unknown production port"; exit 1;; esac
+          curl -fsS --max-time 10 -o /dev/null "http://127.0.0.1:$port/api/health"
+          curl -fsS --max-time 10 -o /dev/null --resolve pedeaqui.pp.ua:443:127.0.0.1 https://pedeaqui.pp.ua/api/health
+          echo "ORIGINAL_BASELINE_OK ACTIVE_PORT=$port"
+          install -d -m 700 "$base" "$certdir" "$workdir" "$logdir"
+          echo "Installing supported Certbot in isolated venv"
+          python3 -m venv "$base/venv"
+          "$base/venv/bin/python" -m pip --disable-pip-version-check --no-input install --timeout 15 --retries 1 'certbot>=5.4,<6'
+          "$base/venv/bin/certbot" --version
+          install -d -m 755 "$webroot/.well-known/acme-challenge"
+          cat > "$config" <<'NGINX_HTTP'
+          server {
+              listen 80;
+              server_name 43.166.67.208;
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/pedeaqui-emergency-ip;
+                  default_type text/plain;
+                  try_files $uri =404;
+              }
+              location / { return 404; }
+          }
+          NGINX_HTTP
+          chmod 644 "$config"
+          created=1
+          ln -s "$config" "$enabled"
+          nginx -t
+          systemctl reload nginx
+          printf 'emergency-ip-validation\n' > "$webroot/.well-known/acme-challenge/pedeaqui-check"
+          chmod 644 "$webroot/.well-known/acme-challenge/pedeaqui-check"
+          test "$(curl -fsS --max-time 10 -H "Host: $ip" http://127.0.0.1/.well-known/acme-challenge/pedeaqui-check)" = emergency-ip-validation
+          rm -f "$webroot/.well-known/acme-challenge/pedeaqui-check"
+          echo "ACME_WEBROOT_CHECK_OK"
+          "$base/venv/bin/certbot" certonly --non-interactive --agree-tos --register-unsafely-without-email --preferred-profile shortlived --webroot --webroot-path "$webroot" --ip-address "$ip" --cert-name "$certname" --config-dir "$certdir" --work-dir "$workdir" --logs-dir "$logdir"
+          test -s "$cert" && test -s "$key"
+          openssl x509 -noout -in "$cert" -checkip "$ip" -dates
+          echo "CERTIFICATE_ISSUED"
+          cat > "$config.tmp" <<'NGINX_FINAL'
+          server {
+              listen 80;
+              server_name 43.166.67.208;
+              location ^~ /.well-known/acme-challenge/ {
+                  root /var/www/pedeaqui-emergency-ip;
+                  default_type text/plain;
+                  try_files $uri =404;
+              }
+              location / { return 308 https://43.166.67.208$request_uri; }
+          }
+          server {
+              listen 443 ssl default_server;
+              server_name 43.166.67.208;
+              ssl_certificate /opt/pedeaqui/emergency-ip-20261220/acme-config/live/pedeaqui-emergency-ip/fullchain.pem;
+              ssl_certificate_key /opt/pedeaqui/emergency-ip-20261220/acme-config/live/pedeaqui-emergency-ip/privkey.pem;
+              ssl_protocols TLSv1.2 TLSv1.3;
+              client_max_body_size 16m;
+              if ($host != 43.166.67.208) { return 444; }
+              location / {
+                  proxy_pass http://127.0.0.1:__ACTIVE_PORT__;
+                  proxy_http_version 1.1;
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $remote_addr;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+                  proxy_set_header X-Forwarded-Host $host;
+                  proxy_set_header X-Forwarded-Port 443;
+                  proxy_read_timeout 120s;
+              }
+          }
+          NGINX_FINAL
+          sed -i "s/__ACTIVE_PORT__/$port/g" "$config.tmp"
+          chmod 644 "$config.tmp"
+          mv "$config.tmp" "$config"
+          nginx -t
+          systemctl reload nginx
+          for path in /api/health /login; do
+            curl -fsS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 15 -w "IP_LOCAL_TLS $path=%{http_code}\n" "https://$ip$path"
+            curl -fsS -o /dev/null --resolve pedeaqui.pp.ua:443:127.0.0.1 --max-time 15 -w "ORIGINAL_LOCAL_TLS $path=%{http_code}\n" "https://pedeaqui.pp.ua$path"
+          done
+          curl -sS -o /dev/null --connect-to "$ip:443:127.0.0.1:443" --max-time 15 -w 'IP_PROTECTED_ROUTE_HTTP=%{http_code} REDIRECT=%{redirect_url}\n' "https://$ip/pedidos"
+          cat > "$service" <<'SYSTEMD_SERVICE'
+          [Unit]
+          Description=Renew isolated temporary PedeAqui IP certificate
+          After=network-online.target nginx.service
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          ExecStart=/opt/pedeaqui/emergency-ip-20261220/venv/bin/certbot renew --non-interactive --config-dir /opt/pedeaqui/emergency-ip-20261220/acme-config --work-dir /opt/pedeaqui/emergency-ip-20261220/acme-work --logs-dir /opt/pedeaqui/emergency-ip-20261220/acme-logs --deploy-hook "nginx -t && systemctl reload nginx"
+          SYSTEMD_SERVICE
+          timer_created=1
+          cat > "$timer" <<'SYSTEMD_TIMER'
+          [Unit]
+          Description=Check isolated PedeAqui IP certificate renewal twice daily
+          [Timer]
+          OnCalendar=*-*-* 00,12:15:00
+          RandomizedDelaySec=900
+          Persistent=true
+          [Install]
+          WantedBy=timers.target
+          SYSTEMD_TIMER
+          chmod 644 "$service" "$timer"
+          systemctl daemon-reload
+          systemctl enable --now "$name-renew.timer"
+          trap - ERR
+          echo "EMERGENCY_IP_HTTPS_LOCAL_OK"
+          REMOTE
+      - name: Verify public IP TLS and protected route from independent runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          for path in /api/health /login; do
+            curl -fsS -o /dev/null --connect-timeout 8 --max-time 20 -w "IP_EXTERNAL_TLS $path=%{http_code}\n" "https://43.166.67.208$path"
+          done
+          curl -sS -o /dev/null --connect-timeout 8 --max-time 20 -w 'IP_EXTERNAL_PROTECTED=%{http_code} REDIRECT=%{redirect_url}\n' https://43.166.67.208/pedidos
+          echo "EMERGENCY_IP_HTTPS_PUBLIC_OK"
