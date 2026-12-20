@@ -822,16 +822,31 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
       .eq("organization_id", store.organization_id).eq("store_id", store.id));
     const enabled = modules.filter(module => module.enabled).map(module => module.module_key).sort();
     assert.deepEqual(enabled, [...expectedModules].sort(), `Unexpected modules for ${fixture}`);
-    const commonRoutes = [
-      ["dining", "/salao", "Salão e mesas"], ["gas_containers", "/vasilhames", "Vasilhames"],
+    const productionHeading = { restaurant: "Produção", gas: "Separação", generic_commerce: "Operação" }[businessType];
+    const routes = [
+      ["dashboard", "/dashboard", "Início"],
+      ["catalog", "/cardapio/disponibilidade", "Disponibilidade agora", "region"],
+      ["orders", "/pedidos", "Pedidos"],
+      ["customers", "/clientes", "Clientes"],
+      ["settings", "/configuracoes", "Configure seu negócio"],
+      ["conversations", "/conversas", "Conversas"],
+      ["production", "/producao", productionHeading],
+      ["deliveries", "/entregas", "Entregas"],
+      ["driver", "/configuracoes/entregadores", "Entregadores"],
+      ["growth", "/crescimento", "Faça seus clientes voltarem"],
+      ["pdv", "/pdv", "PDV"],
+      ["cash", "/caixa", "Caixa"],
+      ["finance", "/financeiro", "Financeiro"],
+      ["inventory", "/estoque", "Estoque"],
+      ["suppliers", "/fornecedores", "Fornecedores"],
+      ["purchases", "/compras", "Compras"],
+      ["team", "/equipe", "Equipe"],
       ["scale", "/escala", "Plano e unidades"],
+      ["dining", "/salao", "Salão e mesas"],
+      ["gas_containers", "/vasilhames", "Vasilhames"],
+      ["fiscal", "/fiscal", "Fiscal"],
     ];
-    const restaurantRoutes = [
-      ["orders", "/pedidos", "Pedidos"], ["production", "/producao", "Produção"], ["pdv", "/pdv", "PDV"],
-      ["finance", "/financeiro", "Financeiro"], ["inventory", "/estoque", "Estoque"], ["fiscal", "/fiscal", "Fiscal"],
-    ];
-    const routes = businessType === "restaurant" ? [...restaurantRoutes, ...commonRoutes] : commonRoutes;
-    for (const [module, pathname, heading] of routes) {
+    for (const [module, pathname, label, role = "heading"] of routes) {
       const allowed = expectedModules.includes(module);
       await Promise.all([
         owner.waitForURL(url => allowed
@@ -840,7 +855,10 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
         owner.goto(`${app}${pathname}`, { waitUntil: "domcontentloaded" }),
       ]);
       if (allowed) {
-        await waitForOperatorControl(owner, owner.getByRole("heading", { name: heading, exact: true, level: 1 }), heading);
+        const selector = role === "heading"
+          ? owner.getByRole(role, { name: label, exact: true, level: 1 })
+          : owner.getByRole(role, { name: label, exact: true });
+        await waitForOperatorControl(owner, selector, label);
         assert.equal(await owner.getByRole("heading", { name: "Não foi possível concluir esta operação", exact: true }).count(), 0);
       }
       if (allowed && module === "scale" && businessType === "restaurant") {
@@ -888,6 +906,7 @@ async function verifyPlanEntitlements(browser, businessType, planKey, expectedMo
       await verifyTeamActions(owner, store);
       await verifyGrowthOverview(owner, store);
     }
+    console.log("COMMERCIAL_PLAN_ROUTES_OK", JSON.stringify({ fixture, entryPlanKey, routes: routes.length }));
     return enabled;
   } finally {
     await owner.context().close();
