@@ -7,6 +7,7 @@ vi.mock("@/server/conversations/provider", () => ({
     sendText = mocks.sendText;
   },
   resolveWhatsAppAccessToken: () => "technical-token",
+  safeWhatsAppFailureCode: () => "provider_error",
   safeWhatsAppFailureMessage: () => "provider failure",
 }));
 import { isPreventiveHandoffEnabled, requestPreventiveHandoff } from "@/server/conversations/whatsapp-preventive-handoff";

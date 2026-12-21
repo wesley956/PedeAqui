@@ -7,7 +7,7 @@ import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { messagePreview, type ConversationStatus } from "@/server/conversations/model";
 import { inboxFilterSchema, conversationReplyInputSchema, conversationTemplateReplyInputSchema, conversationTransitionInputSchema, type ConversationReplyInput, type ConversationTemplateReplyInput, type ConversationTransitionInput } from "@/server/conversations/schemas";
 import { CONVERSATION_MEDIA_BUCKET, MAX_AGENT_MEDIA_BYTES, conversationMediaPath, safeMediaFilename, validateConversationMedia, type ConversationMediaKind } from "@/server/conversations/media-policy";
-import { WhatsAppCloudProvider, WhatsAppProviderError, resolveWhatsAppAccessToken, resolveWhatsAppAppSecret, safeWhatsAppFailureMessage, type ProviderTemplateSummary } from "@/server/conversations/provider";
+import { WhatsAppCloudProvider, WhatsAppProviderError, resolveWhatsAppAccessToken, resolveWhatsAppAppSecret, safeWhatsAppFailureCode, safeWhatsAppFailureMessage, type ProviderTemplateSummary } from "@/server/conversations/provider";
 import { ConversationSendPolicyError, isWhatsAppConnectionReady, renderWhatsAppTemplateBody, resolveWhatsAppSendWindow } from "@/server/conversations/whatsapp-send-policy";
 import type { WhatsAppWebhookEvent } from "@/server/conversations/whatsapp-webhook";
 
@@ -545,7 +545,7 @@ export class ConversationService {
         p_message_id: pending.id,
         p_external_message_id: null,
         p_status: "failed",
-        p_error_code: "provider_error",
+        p_error_code: safeWhatsAppFailureCode(error),
         p_error_message: message,
       });
       if (error instanceof WhatsAppProviderError) {

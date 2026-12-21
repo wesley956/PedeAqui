@@ -82,6 +82,12 @@ export function safeWhatsAppFailureMessage(error: unknown) {
   return "Não foi possível enviar a mensagem pelo WhatsApp. Tente novamente ou revalide a conexão.";
 }
 
+export function safeWhatsAppFailureCode(error: unknown) {
+  if (!(error instanceof WhatsAppProviderError) || !error.providerCode) return "provider_error";
+  const code = error.providerCode;
+  return /^(?:\d{1,9}|network_error|network_timeout)$/.test(code) ? code : "provider_error";
+}
+
 function requireSecretReference(reference: string | null | undefined, fallbackName: string) {
   const envName = reference?.trim() || fallbackName;
   if (!/^[A-Z][A-Z0-9_]{2,100}$/.test(envName)) {

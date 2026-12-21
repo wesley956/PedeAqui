@@ -19,6 +19,7 @@ vi.mock("@/server/conversations/provider", () => ({
     sendText = mocks.sendText;
   },
   resolveWhatsAppAccessToken: () => "resolved-token",
+  safeWhatsAppFailureCode: () => "provider_error",
   safeWhatsAppFailureMessage: () => "Falha temporária do WhatsApp.",
 }));
 vi.mock("@/server/observability/failure", () => ({ recordFailure: mocks.recordFailure }));

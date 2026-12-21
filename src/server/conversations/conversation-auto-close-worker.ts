@@ -6,6 +6,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import {
   WhatsAppCloudProvider,
   resolveWhatsAppAccessToken,
+  safeWhatsAppFailureCode,
   safeWhatsAppFailureMessage,
 } from "@/server/conversations/provider";
 import { recordFailure } from "@/server/observability/failure";
@@ -112,7 +113,7 @@ export async function runConversationAutoCloseWorker(input?: { limit?: number })
         p_message_id: result.message_id,
         p_external_message_id: null,
         p_status: "failed",
-        p_error_code: "provider_error",
+        p_error_code: safeWhatsAppFailureCode(sendError),
         p_error_message: sanitized,
       });
     }
