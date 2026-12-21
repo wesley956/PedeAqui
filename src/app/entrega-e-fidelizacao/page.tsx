@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution, type SignupAttributionQuery } from "@/lib/auth/signup-attribution";
 import {
   CommercialCta,
   FlowSteps,
@@ -15,17 +16,19 @@ export const metadata: Metadata = {
   description: "Veja como o PedeAqui organiza bairros, taxas, entregadores, cashback, pontos e cupons dentro da jornada do pedido.",
 };
 
-export default function EntregaFidelizacaoPage() {
+export default async function EntregaFidelizacaoPage({ searchParams }: { searchParams: Promise<SignupAttributionQuery> }) {
+  const attribution = readSignupAttribution(await searchParams);
+  const commercialHref = (path: string) => withSignupAttribution(path, attribution);
   return (
-    <MarketingShell>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Entrega e fidelização"
         title={<>O pedido sai da loja. <span style={{ color: "var(--brand-primary)" }}>A relação com o cliente não precisa acabar ali.</span></>}
         description="O PedeAqui organiza bairros, taxas e o trabalho de entrega quando esses recursos estão ativos. Depois da conclusão, cashback, pontos e cupons podem ajudar a trazer o cliente de volta."
       >
         <div className={styles.heroActions}>
-          <Link href="/recursos" className={styles.primaryButton}>Ver todos os recursos</Link>
-          <Link href="/planos" className={styles.secondaryButton}>Conhecer os planos</Link>
+          <Link href={commercialHref("/recursos")} className={styles.primaryButton}>Ver todos os recursos</Link>
+          <Link href={commercialHref("/planos")} className={styles.secondaryButton}>Conhecer os planos</Link>
         </div>
       </MarketingHero>
 
@@ -73,7 +76,7 @@ export default function EntregaFidelizacaoPage() {
         ]} />
       </MarketingSection>
 
-      <CommercialCta title="Entrega concluída pode ser o começo do próximo pedido." description="Conheça os outros recursos ou veja como o PedeAqui é contratado." />
+      <CommercialCta title="Entrega concluída pode ser o começo do próximo pedido." description="Conheça os outros recursos ou veja como o PedeAqui é contratado." signupHref={commercialHref("/cadastro")} />
     </MarketingShell>
   );
 }
