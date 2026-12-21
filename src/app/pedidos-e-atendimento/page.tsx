@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution, type SignupAttributionQuery } from "@/lib/auth/signup-attribution";
 import {
   CommercialCta,
   FlowSteps,
@@ -15,17 +16,19 @@ export const metadata: Metadata = {
   description: "Entenda como o PedeAqui organiza pedidos, atendimento, preparo, impressão, retirada e entrega para a equipe.",
 };
 
-export default function PedidosAtendimentoPage() {
+export default async function PedidosAtendimentoPage({ searchParams }: { searchParams: Promise<SignupAttributionQuery> }) {
+  const attribution = readSignupAttribution(await searchParams);
+  const commercialHref = (path: string) => withSignupAttribution(path, attribution);
   return (
-    <MarketingShell>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Pedidos e atendimento"
         title={<>O cliente termina o pedido. <span style={{ color: "var(--brand-primary)" }}>Sua equipe começa com tudo organizado.</span></>}
         description="O PedeAqui coloca as informações do pedido em um fluxo de trabalho claro para quem atende, prepara, imprime, separa ou encaminha para retirada e entrega."
       >
         <div className={styles.heroActions}>
-          <Link href="/entrega-e-fidelizacao" className={styles.primaryButton}>Ver entrega e fidelização</Link>
-          <Link href="/recursos" className={styles.secondaryButton}>Ver todos os recursos</Link>
+          <Link href={commercialHref("/entrega-e-fidelizacao")} className={styles.primaryButton}>Ver entrega e fidelização</Link>
+          <Link href={commercialHref("/recursos")} className={styles.secondaryButton}>Ver todos os recursos</Link>
         </div>
       </MarketingHero>
 
@@ -64,7 +67,7 @@ export default function PedidosAtendimentoPage() {
         </div>
       </MarketingSection>
 
-      <CommercialCta title="Depois do preparo vem a entrega — e pode vir a próxima compra." description="Veja como bairros, entregadores e cashback se conectam depois que o pedido está pronto." />
+      <CommercialCta title="Depois do preparo vem a entrega — e pode vir a próxima compra." description="Veja como bairros, entregadores e cashback se conectam depois que o pedido está pronto." signupHref={commercialHref("/cadastro")} />
     </MarketingShell>
   );
 }

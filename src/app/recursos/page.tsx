@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution, type SignupAttributionQuery } from "@/lib/auth/signup-attribution";
 import {
   CommercialCta,
   MarketingCards,
@@ -14,17 +15,19 @@ export const metadata: Metadata = {
   description: "Conheça os recursos do PedeAqui para vender, organizar pedidos, entregar, fidelizar clientes e administrar a operação.",
 };
 
-export default function RecursosPage() {
+export default async function RecursosPage({ searchParams }: { searchParams: Promise<SignupAttributionQuery> }) {
+  const attribution = readSignupAttribution(await searchParams);
+  const commercialHref = (path: string) => withSignupAttribution(path, attribution);
   return (
-    <MarketingShell>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Recursos"
         title={<>Veja o PedeAqui pelo que ele <span style={{ color: "var(--brand-primary)" }}>resolve na rotina.</span></>}
         description="Em vez de uma lista cheia de nomes técnicos, os recursos estão agrupados por objetivo: vender, operar, entregar, conhecer clientes e administrar o estabelecimento."
       >
         <div className={styles.heroActions}>
-          <Link href="/como-funciona" className={styles.primaryButton}>Ver o fluxo completo</Link>
-          <Link href="/planos" className={styles.secondaryButton}>Ver planos</Link>
+          <Link href={commercialHref("/como-funciona")} className={styles.primaryButton}>Ver o fluxo completo</Link>
+          <Link href={commercialHref("/planos")} className={styles.secondaryButton}>Ver planos</Link>
         </div>
       </MarketingHero>
 
@@ -69,7 +72,7 @@ export default function RecursosPage() {
         ]} />
       </MarketingSection>
 
-      <CommercialCta title="Não precisa usar tudo para começar." description="Veja os planos ativos ou crie sua conta para conhecer o PedeAqui." />
+      <CommercialCta title="Não precisa usar tudo para começar." description="Veja os planos ativos ou crie sua conta para conhecer o PedeAqui." signupHref={commercialHref("/cadastro")} />
     </MarketingShell>
   );
 }

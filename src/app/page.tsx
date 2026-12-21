@@ -50,7 +50,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
   const signupHref = withSignupAttribution("/cadastro", attribution);
 
   return (
-    <MarketingShell signupHref={signupHref}>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Pedidos próprios, operação organizada"
         title={<>Seu cliente pede. <span style={{ color: "var(--brand-primary)" }}>O PedeAqui organiza.</span></>}
@@ -94,7 +94,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         title="Conheça o PedeAqui por partes, sem perder o fio da operação."
         intro="Cada área explica um momento real da rotina: como o cliente pede, o que a equipe recebe e o que acontece quando entra entrega ou fidelização."
       >
-        <MarketingCards cards={productCards} />
+        <MarketingCards cards={productCards.map(card => ({ ...card, href: withSignupAttribution(card.href, attribution) }))} />
       </MarketingSection>
 
       <MarketingSection
@@ -132,7 +132,7 @@ export default async function HomePage({ searchParams }: { searchParams: Promise
         intro="Nem todo estabelecimento precisa usar todos os recursos. Por isso o comercial mostra o núcleo do pedido e explica separadamente os recursos que podem ser adicionados à rotina."
       >
         <MarketingCards cards={[
-          { eyebrow: "Visão completa", title: "Todos os recursos", description: "Veja cardápio, clientes, impressão, entrega, cashback, pontos e outras áreas organizadas pelo que elas resolvem.", href: "/recursos" },
+          { eyebrow: "Visão completa", title: "Todos os recursos", description: "Veja cardápio, clientes, impressão, entrega, cashback, pontos e outras áreas organizadas pelo que elas resolvem.", href: withSignupAttribution("/recursos", attribution) },
           { eyebrow: "Comercial", title: "Planos e preços", description: "Compare os pacotes ativos, os valores mensais e a opção personalizada sem tabela técnica escondida.", href: withSignupAttribution("/planos", attribution) },
           { eyebrow: "Acesso", title: "Já é cliente?", description: "Entre no painel pela nova tela de login, mantendo o mesmo acesso e as mesmas regras de segurança.", href: "/login" },
         ]} />

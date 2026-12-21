@@ -37,7 +37,7 @@ export default async function PlanosPage({ searchParams }: { searchParams: Promi
   const signupHref = withSignupAttribution("/cadastro", attribution);
 
   return (
-    <MarketingShell signupHref={signupHref}>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Planos e preços"
         title={<>Escolha seu plano. <span style={{ color: "var(--brand-primary)" }}>Teste por {trialDays} dias grátis.</span></>}
