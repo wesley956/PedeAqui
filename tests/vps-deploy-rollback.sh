@@ -13,6 +13,10 @@ backup="$workdir/nginx.backup"
 printf 'healthy nginx configuration\n' > "$backup"
 printf 'broken nginx configuration\n' > "$config"
 calls="$workdir/calls"
+emergency_config="$workdir/nginx-emergency"
+emergency_backup="$workdir/nginx-emergency.backup"
+printf 'healthy emergency nginx configuration\n' > "$emergency_backup"
+printf 'broken emergency nginx configuration\n' > "$emergency_config"
 
 docker() {
   printf 'docker %s\n' "$*" >> "$calls"
@@ -38,6 +42,7 @@ result=$?
 set -e
 [[ "$result" -eq 1 ]] || { echo "Expected original failure status, got $result" >&2; exit 1; }
 cmp -s "$config" "$backup" || { echo "Nginx backup was not restored" >&2; exit 1; }
+cmp -s "$emergency_config" "$emergency_backup" || { echo "Emergency Nginx backup was not restored" >&2; exit 1; }
 for expected in \
   "nginx -t" \
   "systemctl reload nginx" \
@@ -69,3 +74,28 @@ if grep -Fxq "docker stop pedeaqui-production-ready" "$calls"; then
   exit 1
 fi
 echo "PASS: intermediate-rename rollback does not act on nonexistent stable container"
+
+# Apply the exact production switcher to disposable Nginx files.
+eval "$(sed -n '/^switch_nginx_upstreams() {/,/^}/p' "$script")"
+port=3012
+target=3011
+printf 'proxy_pass http://127.0.0.1:3012;\n' > "$config"
+printf 'server_name 192.0.2.20;\nproxy_pass http://127.0.0.1:3011;\n' > "$emergency_config"
+[[ "$(switch_nginx_upstreams "$emergency_config")" == 192.0.2.20 ]]
+grep -Fxq 'proxy_pass http://127.0.0.1:3011;' "$config"
+grep -Fxq 'proxy_pass http://127.0.0.1:3011;' "$emergency_config"
+port=3011
+target=3012
+[[ "$(switch_nginx_upstreams "$emergency_config")" == 192.0.2.20 ]]
+grep -Fxq 'proxy_pass http://127.0.0.1:3012;' "$config"
+grep -Fxq 'proxy_pass http://127.0.0.1:3012;' "$emergency_config"
+printf 'server_name 192.0.2.20;\nproxy_pass http://127.0.0.1:7777;\n' > "$emergency_config"
+port=3012
+target=3011
+if switch_nginx_upstreams "$emergency_config"; then
+  echo "Unexpected emergency config was accepted" >&2
+  exit 1
+fi
+grep -Fxq 'proxy_pass http://127.0.0.1:3012;' "$config"
+grep -Fxq 'proxy_pass http://127.0.0.1:7777;' "$emergency_config"
+echo "PASS: main and emergency upstreams switch together or both remain intact"
