@@ -1,13 +1,10 @@
 "use client";
 
-import { useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button, type ButtonTone } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/feedback";
 import { useFormStatus } from "react-dom";
-
-const subscribeToMount = () => () => {};
-const mountedInBrowser = () => true;
-const mountedOnServer = () => false;
+import { useHydrated } from "@/lib/use-hydrated";
 
 /**
  * Botão que só envia o formulário depois de uma confirmação no próprio tema
@@ -29,7 +26,7 @@ export function ConfirmSubmitButton({
   confirmLabel?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const mounted = useSyncExternalStore(subscribeToMount, mountedInBrowser, mountedOnServer);
+  const mounted = useHydrated();
   const { pending } = useFormStatus();
   const trigger = useRef<HTMLButtonElement | null>(null);
   const label = typeof children === "string" ? children : "Confirmar";
