@@ -13,6 +13,13 @@ previous="pedeaqui-previous-$(date +%s)"
 config=/etc/nginx/sites-available/pedeaqui
 backup=$(mktemp /etc/nginx/sites-available/pedeaqui-deploy.XXXXXX)
 cp -p "$config" "$backup"
+emergency_config=/etc/nginx/sites-enabled/pedeaqui-emergency-ip
+emergency_backup=
+emergency_ip=
+if [[ -f "$emergency_config" ]]; then
+  emergency_backup=$(mktemp /etc/nginx/sites-available/pedeaqui-emergency-deploy.XXXXXX)
+  cp -p "$emergency_config" "$emergency_backup"
+fi
 renamed=0
 changed=0
 timer_was_active=0
@@ -23,6 +30,7 @@ rollback() {
   set +e
   if (( changed )); then
     cp -p "$backup" "$config"
+    if [[ -n "$emergency_backup" ]]; then cp -p "$emergency_backup" "$emergency_config"; fi
     nginx -t && systemctl reload nginx
   fi
   if (( renamed == 2 )); then
@@ -37,6 +45,38 @@ rollback() {
   if (( timer_was_active )); then systemctl start pedeaqui-notifications.timer; fi
   echo "DEPLOY_FAILED: previous configuration restored; backup=$backup"
   exit "$result"
+}
+switch_nginx_upstreams() {
+  python3 - "$config" "$port" "$target" "${1:-}" <<'PY'
+from ipaddress import IPv4Address
+from pathlib import Path
+import re
+import sys
+
+primary_path = Path(sys.argv[1])
+primary = primary_path.read_text()
+old = f"proxy_pass http://127.0.0.1:{sys.argv[2]};"
+new = f"proxy_pass http://127.0.0.1:{sys.argv[3]};"
+if primary.count(old) != 1:
+    raise SystemExit("Unexpected main Nginx upstream")
+updates = [(primary_path, primary.replace(old, new))]
+
+if sys.argv[4]:
+    emergency_path = Path(sys.argv[4])
+    emergency = emergency_path.read_text()
+    names = set(re.findall(r"(?m)^\s*server_name\s+([0-9.]+)\s*;", emergency))
+    if len(names) != 1:
+        raise SystemExit("Expected one Nginx emergency IPv4 address")
+    ip = IPv4Address(names.pop())
+    emergency, count = re.subn(r"proxy_pass http://127\.0\.0\.1:301[12];", new, emergency)
+    if count != 1:
+        raise SystemExit("Unexpected emergency Nginx upstream")
+    updates.append((emergency_path, emergency))
+    print(ip)
+
+for path, content in updates:
+    path.write_text(content)
+PY
 }
 trap rollback ERR
 test -s "$archive"
@@ -77,22 +117,23 @@ renamed=1
 docker rename "$candidate" "$active"
 renamed=2
 changed=1
-python3 - "$config" "$port" "$target" <<'PY'
-from pathlib import Path
-import sys
-path = Path(sys.argv[1])
-source = path.read_text()
-old = f"proxy_pass http://127.0.0.1:{sys.argv[2]};"
-if source.count(old) != 1:
-    raise SystemExit("Unexpected nginx configuration")
-path.write_text(source.replace(old, f"proxy_pass http://127.0.0.1:{sys.argv[3]};"))
-PY
+if [[ -n "$emergency_backup" ]]; then
+  emergency_ip=$(switch_nginx_upstreams "$emergency_config") || rollback
+else
+  switch_nginx_upstreams
+fi
 nginx -t
 systemctl reload nginx
 for domain in pedeaqui.pp.ua www.pedeaqui.pp.ua; do
   curl -fsS --resolve "$domain:443:127.0.0.1" --max-time 30 \
     -o /dev/null "https://$domain/login"
 done
+if [[ -n "$emergency_ip" ]]; then
+  for path in /api/health /login; do
+    curl -fsS --connect-to "$emergency_ip:443:127.0.0.1:443" --max-time 30 \
+      -o /dev/null "https://$emergency_ip$path"
+  done
+fi
 if (( timer_was_active )); then systemctl start pedeaqui-notifications.timer; fi
 docker stop "$previous"
 printf '%s\n' "$sha" > /opt/pedeaqui/deployed-commit
