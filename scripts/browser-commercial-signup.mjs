@@ -1612,6 +1612,36 @@ async function verifyProductionDeliveryLayout(browser) {
     await read(admin.from("orders").update({
       created_at: new Date(Date.now() - 32 * 60_000).toISOString(),
     }).match(scope).eq("id", order.id));
+    const financeAccounts = await read(admin.from("financial_accounts").insert([
+      { ...scope, name: "Conta de caixa do teste", account_type: "cash" },
+      { ...scope, name: "Conta bancária do teste", account_type: "bank" },
+    ]).select("id,account_type"));
+    const cashId = financeAccounts.find(account => account.account_type === "cash").id;
+    const bankId = financeAccounts.find(account => account.account_type === "bank").id;
+    const timestamp = new Date();
+    const occurred_at = timestamp.toISOString();
+    const { timezone } = await read(admin.from("stores").select("timezone").eq("id", store.id).single());
+    const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(timestamp);
+    const localDate = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    const reportDay = `${localDate.year}-${localDate.month}-${localDate.day}`;
+    const transfer_group_id = randomUUID();
+    const ledger = [
+      { account_id: cashId, transaction_type: "manual_adjustment", direction: "in", amount_cents: 5025, effect_sign: 1 },
+      { account_id: cashId, transaction_type: "manual_adjustment", direction: "out", amount_cents: 2025, effect_sign: 1 },
+      { account_id: bankId, transaction_type: "manual_adjustment", direction: "out", amount_cents: 350, effect_sign: -1 },
+      { account_id: cashId, transaction_type: "transfer", direction: "out", amount_cents: 1500, effect_sign: 1, transfer_group_id },
+      { account_id: bankId, transaction_type: "transfer", direction: "in", amount_cents: 1500, effect_sign: 1, transfer_group_id },
+    ];
+    await read(admin.from("financial_transactions").insert(ledger.map((item, index) => ({
+      ...scope, ...item, occurred_at, idempotency_key: `finance-layout-${unique}-${index}`,
+    }))));
+    const report = await read(admin.rpc("financial_report_internal", {
+      p_store_id: store.id, p_from: reportDay, p_to: reportDay,
+    }));
+    const day = report.cashflow.daily.find(item => item.day === reportDay);
+    assert.ok(day, "Daily finance report omitted the fixture day");
+    assert.deepEqual([Number(day.inflow_cents), Number(day.outflow_cents), Number(day.net_cents)], [5375, 2025, 3350]);
+
     for (const theme of ["light", "dark"]) {
       await operator.emulateMedia({ colorScheme: theme });
       for (const [view, path] of [["movimento", "/movimento"], ["financeiro", "/financeiro"]]) {
@@ -1632,6 +1662,12 @@ async function verifyProductionDeliveryLayout(browser) {
             const to = await operator.getByLabel("Até", { exact: true }).inputValue();
             assert.match(from, /^\d{4}-\d{2}-\d{2}$/);
             assert.match(to, /^\d{4}-\d{2}-\d{2}$/);
+            const toggle = operator.getByText("Ver valores por dia", { exact: true });
+            if (!(await toggle.evaluate(element => element.parentElement.open))) await toggle.press("Enter");
+            const table = operator.getByRole("table", { name: "Valores realizados por dia" });
+            await table.getByRole("cell", { name: "R$ 53,75", exact: true }).waitFor();
+            await table.getByRole("cell", { name: "R$ 20,25", exact: true }).waitFor();
+            await table.getByRole("cell", { name: "R$ 33,50", exact: true }).waitFor();
           }
           await measureLayout(operator, { theme, width, view });
           await operator.screenshot({ animations: "disabled", path: `${evidence}/${theme}-${width}-${view}.png` });
@@ -1639,6 +1675,7 @@ async function verifyProductionDeliveryLayout(browser) {
       }
     }
     checks.movementAndFinanceLayout = true;
+    console.log("FINANCE_DAILY_CASHFLOW_OK");
     console.log("PRODUCTION_DELIVERY_LAYOUT_OK", JSON.stringify({
       cases: checks.productionDeliveryLayouts.length,
       deliveryReadyOnlyAfterProduction: true,
