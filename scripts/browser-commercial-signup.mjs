@@ -599,7 +599,25 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
   const shopName = `Loja ${businessType} ${entryPlanKey} ${planKey} ${unique}`;
   const owner = await pageFor(browser);
   await owner.goto(`${app}/?utm_source=instagram&utm_medium=paid_social&utm_campaign=homologacao`);
-  await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
+  const exploresProduct = businessType === "restaurant" && entryPlanKey === "essential";
+  if (exploresProduct) {
+    const links = [
+      [owner.getByRole("navigation", { name: "Links do rodapé" }).getByRole("link", { name: "Como funciona" }), "/como-funciona"],
+      [owner.getByRole("link", { name: "E depois do pedido?" }), "/pedidos-e-atendimento"],
+      [owner.getByRole("link", { name: "Ver entrega e fidelização" }), "/entrega-e-fidelizacao"],
+      [owner.getByRole("link", { name: "Ver todos os recursos", exact: true }), "/recursos"],
+      [owner.getByRole("link", { name: "Ver planos", exact: true }), "/planos"],
+    ];
+    for (const [link, pathname] of links) {
+      await Promise.all([owner.waitForURL(url => url.pathname === pathname), link.click()]);
+      const params = new URL(owner.url()).searchParams;
+      assert.equal(params.get("utm_source"), "instagram", pathname);
+      assert.equal(params.get("utm_medium"), "paid_social", pathname);
+      assert.equal(params.get("utm_campaign"), "homologacao", pathname);
+    }
+  } else {
+    await owner.getByRole("link", { name: "Criar minha conta", exact: true }).first().click();
+  }
   const plan = owner.locator(`a[href^="/cadastro?plan=${entryPlanKey}"]`).first();
   await plan.click();
   await owner.locator('input[name="email"]').fill(email);
@@ -639,10 +657,14 @@ async function signupFixture(browser, planKey, businessType = "restaurant", entr
     utm_source: "instagram", utm_medium: "paid_social", utm_campaign: "homologacao",
   });
   checks.instagramAttributionPersisted = true;
+  if (exploresProduct) console.log("INSTAGRAM_MARKETING_NAVIGATION_OK");
 
-  await owner.getByLabel("Nome da empresa").pressSequentially(`Empresa Comercial ${unique}`);
+  const companyName = `Empresa Comercial ${unique}`;
+  await owner.getByLabel("Nome da empresa").fill(companyName);
+  assert.equal(await owner.locator('input[name="organizationName"]').inputValue(), companyName);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
-  await owner.getByLabel("Nome da unidade").pressSequentially(shopName);
+  await owner.getByLabel("Nome da unidade").fill(shopName);
+  assert.equal(await owner.locator('input[name="storeName"]').inputValue(), shopName);
   await owner.getByRole("button", { name: "Continuar", exact: true }).click();
   await owner.getByRole("heading", { name: "Qual é o seu tipo de negócio?" }).waitFor();
   await owner.getByRole("radio", { name: segmentLabels[businessType] }).check();
