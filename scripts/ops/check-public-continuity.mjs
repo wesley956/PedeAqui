@@ -1,4 +1,5 @@
 import { Resolver } from "node:dns/promises";
+import { isIP } from "node:net";
 import { connect } from "node:tls";
 
 const resolverAddresses = ["1.1.1.1", "8.8.8.8"];
@@ -24,17 +25,19 @@ async function checkDns(hostname, address) {
 }
 
 function checkCertificate(url) {
+  const host = url.hostname.replace(/^\[|\]$/g, "");
   return new Promise((resolve, reject) => {
     const socket = connect({
-      host: url.hostname,
+      host,
       port: Number(url.port || 443),
-      servername: url.hostname,
+      ...(isIP(host) ? {} : { servername: host }),
     }, () => {
       const expires = Date.parse(socket.getPeerCertificate().valid_to);
       socket.end();
       if (!Number.isFinite(expires)) return reject(new Error("Validade do certificado indisponível"));
       const daysRemaining = Math.floor((expires - Date.now()) / 86_400_000);
-      if (daysRemaining < 14) return reject(new Error(`Certificado vence em ${daysRemaining} dias`));
+      const minimumDays = isIP(host) ? 1 : 14;
+      if (daysRemaining < minimumDays) return reject(new Error(`Certificado vence em ${daysRemaining} dias`));
       resolve({ daysRemaining });
     });
     socket.once("error", reject);
@@ -86,8 +89,11 @@ async function report(origin, check, run) {
 
 async function checkOrigin(origin, allowedOrigins) {
   const url = new URL(origin);
+  const host = url.hostname.replace(/^\[|\]$/g, "");
+  const dnsChecks = isIP(host) ? [] : resolverAddresses.map(address =>
+    report(origin, `DNS ${address}`, () => checkDns(host, address)));
   return Promise.all([
-    ...resolverAddresses.map(address => report(origin, `DNS ${address}`, () => checkDns(url.hostname, address))),
+    ...dnsChecks,
     report(origin, "TLS", () => checkCertificate(url)),
     ...["/api/health", "/planos", "/cadastro"].map(route =>
       report(origin, route, () => checkRoute(origin, allowedOrigins, route))),
