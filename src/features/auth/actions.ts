@@ -21,8 +21,20 @@ function getCredentials(formData: FormData) {
   return credentialsSchema.safeParse({ email: formData.get("email"), password: formData.get("password") });
 }
 
-function getAppUrl() {
-  return normalizeAppUrl(process.env.APP_URL, "http://localhost:3000");
+async function getAuthEmailOrigin() {
+  const canonical = normalizeAppUrl(process.env.APP_URL, "http://localhost:3000");
+  const alternatives = process.env.AUTH_EMAIL_ALTERNATE_ORIGINS?.trim();
+  if (!alternatives) return canonical;
+
+  const requestHost = (await headers()).get("host")?.trim().toLowerCase();
+  for (const value of alternatives.split(",")) {
+    const configured = value.trim().replace(/\/$/, "");
+    const origin = URL.parse(configured);
+    if (origin?.protocol === "https:" && origin.origin === configured && origin.host === requestHost) {
+      return origin.origin;
+    }
+  }
+  return canonical;
 }
 
 function loginErrorPath(error: string, returnPath: string | null, entry: string | null) {
@@ -85,7 +97,7 @@ export async function signUpAction(formData: FormData) {
   const { data, error } = await supabase.auth.signUp({
     ...parsed.data,
     options: {
-      emailRedirectTo: `${getAppUrl()}/auth/callback?next=${encodeURIComponent(returnPath)}`,
+      emailRedirectTo: `${await getAuthEmailOrigin()}/auth/callback?next=${encodeURIComponent(returnPath)}`,
       data: {
         selected_plan_key: plan,
         ...(attribution.utm_source ? { signup_attribution: attribution } : {}),
@@ -107,7 +119,7 @@ export async function requestPasswordResetAction(formData: FormData) {
   const email = z.string().email().safeParse(formData.get("email"));
   if (!email.success) redirect("/recuperar-senha?error=invalid_email");
   const supabase = await createClient();
-  await supabase.auth.resetPasswordForEmail(email.data, { redirectTo: `${getAppUrl()}/auth/callback?next=/nova-senha` });
+  await supabase.auth.resetPasswordForEmail(email.data, { redirectTo: `${await getAuthEmailOrigin()}/auth/callback?next=/nova-senha` });
   redirect("/recuperar-senha?status=sent");
 }
 

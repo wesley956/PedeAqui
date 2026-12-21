@@ -1,14 +1,21 @@
-import { describe, expect, it, vi } from "vitest";
-import { signUpAction } from "@/features/auth/actions";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { requestPasswordResetAction, signUpAction } from "@/features/auth/actions";
 import { readSignupAttribution, withSignupAttribution } from "@/lib/auth/signup-attribution";
 
-const signUp = vi.hoisted(() => vi.fn());
+const { signUp, resetPasswordForEmail, headers } = vi.hoisted(() => ({
+  signUp: vi.fn(),
+  resetPasswordForEmail: vi.fn(),
+  headers: vi.fn(),
+}));
+vi.mock("next/headers", () => ({ headers }));
 vi.mock("next/navigation", () => ({
   redirect: (destination: string) => { throw new Error(destination); },
 }));
 vi.mock("@/lib/supabase/server", () => ({
-  createClient: async () => ({ auth: { signUp } }),
+  createClient: async () => ({ auth: { signUp, resetPasswordForEmail } }),
 }));
+
+afterEach(() => vi.unstubAllEnvs());
 
 describe("signup campaign attribution", () => {
   it("preserves the campaign and selected plan through signup links", () => {
@@ -56,5 +63,40 @@ describe("signup campaign attribution", () => {
         },
       }),
     }));
+  });
+
+  it("keeps signup confirmation and password recovery on the configured alternate host", async () => {
+    vi.stubEnv("APP_URL", "https://principal.example");
+    vi.stubEnv("AUTH_EMAIL_ALTERNATE_ORIGINS", "https://contingencia.example");
+    headers.mockResolvedValueOnce(new Headers({ host: "contingencia.example" }));
+    headers.mockResolvedValueOnce(new Headers({ host: "contingencia.example" }));
+    signUp.mockResolvedValueOnce({ data: { user: null, session: null }, error: null });
+    const form = new FormData();
+    form.set("email", "owner@example.com");
+    form.set("password", "fixture-password");
+    form.set("plan", "essential");
+
+    await expect(signUpAction(form)).rejects.toThrow("/login?status=check_email");
+    const signupUrl = new URL(signUp.mock.lastCall?.[0].options.emailRedirectTo);
+    expect(signupUrl.origin).toBe("https://contingencia.example");
+    expect(signupUrl.searchParams.get("next")).toBe("/onboarding?plan=essential");
+
+    await expect(requestPasswordResetAction(form)).rejects.toThrow("/recuperar-senha?status=sent");
+    expect(resetPasswordForEmail).toHaveBeenLastCalledWith("owner@example.com", {
+      redirectTo: "https://contingencia.example/auth/callback?next=/nova-senha",
+    });
+  });
+
+  it("uses the canonical origin for a request on a host absent from the configuration", async () => {
+    vi.stubEnv("APP_URL", "https://principal.example");
+    vi.stubEnv("AUTH_EMAIL_ALTERNATE_ORIGINS", "https://contingencia.example");
+    headers.mockResolvedValueOnce(new Headers({ host: "outra-origem.example" }));
+    const form = new FormData();
+    form.set("email", "owner@example.com");
+
+    await expect(requestPasswordResetAction(form)).rejects.toThrow("/recuperar-senha?status=sent");
+    expect(resetPasswordForEmail).toHaveBeenLastCalledWith("owner@example.com", {
+      redirectTo: "https://principal.example/auth/callback?next=/nova-senha",
+    });
   });
 });
