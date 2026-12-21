@@ -11,3 +11,15 @@
 .swatchPositive { background: var(--state-success); opacity: 0.75; }
 .swatchNegative { background: var(--state-danger); opacity: 0.75; }
 .empty { margin: 0; color: var(--text-secondary); font-size: var(--font-size-sm); }
+
+.dailyDetails { border-top: var(--border-width) solid var(--border-default); padding-top: var(--space-2); }
+.dailyDetails summary { width: fit-content; min-height: var(--control-height-md); padding: var(--space-2); cursor: pointer; color: var(--text-primary); font-weight: var(--font-weight-semibold); }
+.dailyDetails summary:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.dailyTable { width: 100%; border-collapse: collapse; font-size: var(--font-size-sm); font-variant-numeric: tabular-nums; }
+.dailyTable caption { padding: var(--space-2) 0; color: var(--text-secondary); text-align: left; }
+.dailyTable th, .dailyTable td { padding: var(--space-2); border-bottom: var(--border-width) solid var(--border-default); text-align: right; overflow-wrap: anywhere; }
+.dailyTable th:first-child { text-align: left; }
+@media (max-width: 540px) {
+  .dailyTable { font-size: var(--font-size-xs); }
+  .dailyTable th, .dailyTable td { padding-inline: var(--space-1); }
+}
