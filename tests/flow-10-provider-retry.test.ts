@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { WhatsAppCloudProvider } from "@/server/conversations/provider";
+import { safeWhatsAppFailureCode, WhatsAppCloudProvider } from "@/server/conversations/provider";
 import { notificationClientMessageId } from "@/server/conversations/order-notification-model";
 
 describe("[FLOW-10 D03] WhatsApp provider retry", () => {
@@ -11,6 +11,22 @@ describe("[FLOW-10 D03] WhatsApp provider retry", () => {
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("retains the provider's numeric code without returning details from the response", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      error: { code: 131042, message: "Fixture private response details" },
+    }), { status: 403 })));
+
+    const provider = new WhatsAppCloudProvider("offline-controlled-token");
+    const code = await provider.sendText({
+      phoneNumberId: "123456789",
+      recipient: "5511999999999",
+      body: "Mensagem da homologação.",
+    }).then(() => null, safeWhatsAppFailureCode);
+
+    expect(code).toBe("131042");
+    expect(safeWhatsAppFailureCode(new Error("Fixture private response details"))).toBe("provider_error");
   });
 
   it("retries a timeout with the same logical message and records one accepted delivery", async () => {

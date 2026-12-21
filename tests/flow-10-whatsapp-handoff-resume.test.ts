@@ -11,6 +11,7 @@ vi.mock("@/lib/supabase/admin", () => ({ createAdminClient: mocks.createAdminCli
 vi.mock("@/server/conversations/provider", () => ({
   WhatsAppCloudProvider: class { sendText = mocks.sendText; },
   resolveWhatsAppAccessToken: () => "technical-token",
+  safeWhatsAppFailureCode: () => "provider_error",
   safeWhatsAppFailureMessage: () => "provider error",
 }));
 vi.mock("@/server/conversations/whatsapp-smart-order-service", () => ({

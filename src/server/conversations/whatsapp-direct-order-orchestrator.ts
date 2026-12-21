@@ -22,7 +22,7 @@ import {
   storeClosedOrderMessage,
   storeOperationalHoursMessage,
 } from "@/server/menu/store-operational-status";
-import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
+import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureCode, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
 import {
   asksAboutSavedAddress,
   asksForTrackingNumberHelp,
@@ -99,7 +99,7 @@ async function sendBotText(input: {
       p_message_id: claimed.message_id,
       p_external_message_id: null,
       p_status: "failed",
-      p_error_code: "provider_error",
+      p_error_code: safeWhatsAppFailureCode(error),
       p_error_message: safeWhatsAppFailureMessage(error),
     });
     await admin.rpc("conversation_transition_internal", {

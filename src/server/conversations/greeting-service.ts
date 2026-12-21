@@ -27,7 +27,7 @@ import { visibleWorkflowStage } from "@/server/conversations/order-workflow-visi
 import { buildPublicMenuUrl, renderGreetingTemplate } from "@/server/conversations/greeting";
 import type { WhatsAppBotMenuMode } from "@/server/conversations/greeting";
 import { buildOrderTrackingUrl } from "@/server/conversations/order-notification-model";
-import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
+import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureCode, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
 import { recordFailure } from "@/server/observability/failure";
 import type { LegacyIntelligenceObserver } from "@/server/conversations/legacy-intelligence-observation";
 import type { UnifiedRouterTool } from "@/server/intelligence/unified-router";
@@ -212,7 +212,7 @@ async function sendBotText(
       p_message_id: claimed.message_id,
       p_external_message_id: null,
       p_status: "failed",
-      p_error_code: "provider_error",
+      p_error_code: safeWhatsAppFailureCode(error),
       p_error_message: safeWhatsAppFailureMessage(error),
     });
     await admin.rpc("conversation_transition_internal", {

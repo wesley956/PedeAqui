@@ -28,6 +28,7 @@ vi.mock("@/server/conversations/whatsapp-smart-order-service", () => ({
 vi.mock("@/server/conversations/provider", () => ({
   WhatsAppCloudProvider: class {},
   resolveWhatsAppAccessToken: () => "unused",
+  safeWhatsAppFailureCode: () => "provider_error",
   safeWhatsAppFailureMessage: () => "provider error",
 }));
 

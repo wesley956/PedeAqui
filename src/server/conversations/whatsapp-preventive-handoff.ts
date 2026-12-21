@@ -1,6 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { NonCommercialIntent } from "@/server/conversations/whatsapp-non-commercial";
-import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
+import { WhatsAppCloudProvider, resolveWhatsAppAccessToken, safeWhatsAppFailureCode, safeWhatsAppFailureMessage } from "@/server/conversations/provider";
 import { recordFailure } from "@/server/observability/failure";
 
 type HandoffInput = {
@@ -135,7 +135,7 @@ export async function requestPreventiveHandoff(
       p_message_id: claimedMessageId,
       p_external_message_id: null,
       p_status: "failed",
-      p_error_code: "provider_error",
+      p_error_code: safeWhatsAppFailureCode(sendError),
       p_error_message: safeWhatsAppFailureMessage(sendError),
     });
   }
