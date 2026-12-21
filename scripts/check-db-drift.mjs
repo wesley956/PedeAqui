@@ -86,8 +86,23 @@ export function compareMigrationHistory(expected, actual) {
 export function mergeProductionBaseline(base, tail) {
   return {
     ...base,
+    projectRef: tail?.projectRef ?? base?.projectRef,
     migrations: [...(base?.migrations ?? []), ...(tail?.migrations ?? [])],
   };
+}
+
+function configuredProjectRef(connection) {
+  try {
+    const url = new URL(connection);
+    if (!["postgresql:", "postgres:"].includes(url.protocol)) return null;
+    if (["host", "hostaddr", "service"].some(option => url.searchParams.has(option))) return null;
+    const direct = url.hostname.match(/^db\.([a-z0-9]+)\.supabase\.co$/);
+    if (direct) return direct[1];
+    if (!url.hostname.endsWith(".pooler.supabase.com")) return null;
+    return decodeURIComponent(url.username).match(/\.([a-z0-9]+)$/)?.[1] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function localDriftErrors({ sqlFiles, baseline }) {
@@ -147,6 +162,15 @@ function runCli() {
   const sqlFiles = fs.readdirSync(sqlDir);
   const localErrors = localDriftErrors({ sqlFiles, baseline });
   if (localErrors.length) return fail(localErrors);
+
+  if (process.argv.includes("--verify-production-target")) {
+    const projectRef = configuredProjectRef(process.env.SUPABASE_DB_URL);
+    if (projectRef !== baseline.projectRef) {
+      return fail(["A conexão configurada não identifica o projeto Supabase de produção esperado."]);
+    }
+    console.log("DB_DRIFT: destino de produção conferido.");
+    return;
+  }
 
   const history = inspectSqlHistory(sqlFiles);
   const productionTailName = baseline.migrations.at(-1)?.[1];
