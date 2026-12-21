@@ -1,0 +1,27 @@
+name: Public Continuity Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/public-continuity-check.yml"
+      - "scripts/ops/check-public-continuity.mjs"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  public-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check public DNS, TLS and routes
+        env:
+          PEDEAQUI_ALTERNATE_ORIGIN: ${{ vars.PEDEAQUI_ALTERNATE_ORIGIN }}
+        run: node scripts/ops/check-public-continuity.mjs
