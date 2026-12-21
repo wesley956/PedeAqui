@@ -134,7 +134,7 @@ function normalizeInput(input: PromotionCampaignInput) {
 
 function isMissingPromotionRpc(error: { code?: string; message?: string } | null) {
   if (!error) return false;
-  return error.code === "42883" || error.code === "42P01" || /get_public_active_product_promotions|product_promotions/i.test(error.message ?? "") && /does not exist|schema cache/i.test(error.message ?? "");
+  return error.code === "42883" || error.code === "42P01" || /get_public_active_product_promotions|get_public_superseded_promotion_product_ids|product_promotions/i.test(error.message ?? "") && /does not exist|schema cache/i.test(error.message ?? "");
 }
 
 async function publicSchedules(storeId: string): Promise<ProductPromotion[]> {
@@ -247,6 +247,15 @@ export class PromotionService {
     return publicSchedules(storeId);
   }
 
+  static async supersededLegacyProductIds(storeId: string, hasLegacyPrices: boolean): Promise<Set<string>> {
+    if (!hasLegacyPrices) return new Set();
+    const supabase = createPublicClient();
+    const { data, error } = await supabase.rpc("get_public_superseded_promotion_product_ids", { p_store_id: storeId });
+    if (error && isMissingPromotionRpc(error)) return new Set();
+    if (error) throw error;
+    return new Set(data ?? []);
+  }
+
   static async schedulesForProduct(storeId: string, productId: string) {
     const schedules = await publicSchedules(storeId);
     return schedules.filter((row) => row.product_id === productId);
@@ -267,10 +276,11 @@ export class PromotionService {
     return cheapestActive(schedules, timeZone, now);
   }
 
-  static async effectiveForProduct(storeId: string, productId: string, timeZone: string, now = new Date()) {
+  static async effectiveForProduct(storeId: string, productId: string, timeZone: string, hasLegacyPrice: boolean, now = new Date()) {
     const schedules = await this.schedulesForProduct(storeId, productId);
+    const hasSchedule = schedules.length > 0 || (await this.supersededLegacyProductIds(storeId, hasLegacyPrice)).has(productId);
     return {
-      hasSchedule: schedules.length > 0,
+      hasSchedule,
       promotion: cheapestActive(schedules, timeZone, now),
     };
   }

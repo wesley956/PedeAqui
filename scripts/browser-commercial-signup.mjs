@@ -361,13 +361,25 @@ async function verifyPixProviderVisibility(browser, store) {
 
 async function verifyScheduledPromotion(browser, store) {
   const scope = { organization_id: store.organization_id, store_id: store.id };
-  const product = await read(admin.from("products").select("id,price_cents").match(scope).eq("name", productName).single());
+  const product = await read(admin.from("products").update({ promotional_price_cents: 2200 })
+    .match(scope).eq("name", productName).select("id").single());
   const promotion = await read(admin.from("product_promotions").insert({
     ...scope, product_id: product.id, promotional_price_cents: 1900, weekdays: [0, 1, 2, 3, 4, 5, 6],
     label: "Oferta de homologação", active: true,
   }).select("id").single());
   const shopper = await pageFor(browser);
   const customerName = "Cliente Promoção";
+  async function reviewPickup(page, price) {
+    await page.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
+    await page.getByRole("button", { name: /^Retirada/ }).click();
+    await page.locator('input[name="name"]').fill(customerName);
+    await page.locator('input[name="phone"]').fill("11944443333");
+    await page.locator('input[name="paymentMethod"][value="cash"]').check();
+    await page.getByRole("button", { name: /Calcular total e revisar/ }).click();
+    const confirm = page.getByRole("button", { name: new RegExp(`Confirmar pedido.*${price}`) });
+    await confirm.waitFor();
+    return confirm;
+  }
   try {
     await openFixturePage(shopper, `/m/${store.slug}`);
     const promotions = shopper.locator("[data-menu-section]").filter({
@@ -376,13 +388,8 @@ async function verifyScheduledPromotion(browser, store) {
     const addProduct = shopper.getByRole("button", { name: `Adicionar ${productName} ao carrinho` });
     await promotions.getByRole("button", { name: `Adicionar ${productName} ao carrinho` }).click();
     assert.equal(await addProduct.count(), 2);
-    await shopper.getByRole("link", { name: /Carrinho:.*Finalizar pedido/ }).click();
-    await shopper.getByRole("button", { name: /^Retirada/ }).click();
-    await shopper.locator('input[name="name"]').fill(customerName);
-    await shopper.locator('input[name="phone"]').fill("11944443333");
-    await shopper.locator('input[name="paymentMethod"][value="cash"]').check();
-    await shopper.getByRole("button", { name: /Calcular total e revisar/ }).click();
-    await shopper.getByRole("button", { name: /Confirmar pedido.*19,00/ }).click();
+    const confirmOffer = await reviewPickup(shopper, "19,00");
+    await confirmOffer.click();
     await shopper.waitForURL(`**/m/${store.slug}/pedido/**`);
     const order = await read(admin.from("orders").select("id,total_cents").match(scope).eq("customer_name_snapshot", customerName).single());
     const line = await read(admin.from("order_items").select("product_id,unit_base_price_cents").match(scope).eq("order_id", order.id).single());
@@ -393,9 +400,20 @@ async function verifyScheduledPromotion(browser, store) {
     await openFixturePage(shopper, `/m/${store.slug}`);
     assert.equal(await promotions.count(), 0);
     assert.equal(await addProduct.count(), 1);
+    const detailPath = `/m/${store.slug}/produto/${product.id}`;
+    await openFixturePage(shopper, detailPath);
+    await shopper.getByText(/R\$\s*25,00/).first().waitFor();
+    assert.equal(await shopper.getByText(/R\$\s*22,00/).count(), 0);
+    await openFixturePage(shopper, `/m/${store.slug}`);
+    await addProduct.click();
+    await reviewPickup(shopper, "25,00");
     const storedLine = await read(admin.from("order_items").select("unit_base_price_cents").match(scope).eq("order_id", order.id).single());
     assert.equal(storedLine.unit_base_price_cents, 1900);
+    await read(admin.from("product_promotions").delete().match(scope).eq("id", promotion.id));
+    await openFixturePage(shopper, detailPath);
+    await shopper.getByText(/R\$\s*22,00/).first().waitFor();
     checks.scheduledPromotionPricePersistedAndExpired = true;
+    checks.expiredScheduleOverridesLegacyDiscount = true;
   } finally {
     await read(admin.from("product_promotions").delete().match(scope).eq("id", promotion.id));
     await shopper.context().close();
