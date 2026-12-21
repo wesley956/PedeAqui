@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PedeAquiLogo } from "@/components/brand/pedeaqui-brand";
+import { withSignupAttribution, type SignupAttribution } from "@/lib/auth/signup-attribution";
 import styles from "./marketing.module.css";
 
 export type MarketingCard = {
@@ -10,14 +11,15 @@ export type MarketingCard = {
   href?: string;
 };
 
-export function MarketingShell({ children, signupHref = "/cadastro" }: { children: ReactNode; signupHref?: string }) {
+export function MarketingShell({ children, attribution }: { children: ReactNode; attribution: SignupAttribution }) {
+  const commercialHref = (path: string) => withSignupAttribution(path, attribution);
   return (
     <div className={styles.site}>
       <a href="#conteudo-comercial" className={styles.skipLink}>Pular para o conteúdo</a>
 
       <header className={styles.header}>
         <div className={styles.navWrap}>
-          <Link href="/" className={styles.brandLink} aria-label="PedeAqui — início">
+          <Link href={commercialHref("/")} className={styles.brandLink} aria-label="PedeAqui — início">
             <PedeAquiLogo size="md" surface="light" priority />
           </Link>
 
@@ -25,29 +27,29 @@ export function MarketingShell({ children, signupHref = "/cadastro" }: { childre
             <details className={styles.productMenu}>
               <summary>Produto</summary>
               <div className={styles.productMenuPanel}>
-                <Link href="/como-funciona">Como funciona</Link>
-                <Link href="/pedidos-e-atendimento">Pedidos e atendimento</Link>
-                <Link href="/entrega-e-fidelizacao">Entrega e fidelização</Link>
-                <Link href="/recursos">Todos os recursos</Link>
+                <Link href={commercialHref("/como-funciona")}>Como funciona</Link>
+                <Link href={commercialHref("/pedidos-e-atendimento")}>Pedidos e atendimento</Link>
+                <Link href={commercialHref("/entrega-e-fidelizacao")}>Entrega e fidelização</Link>
+                <Link href={commercialHref("/recursos")}>Todos os recursos</Link>
               </div>
             </details>
-            <Link href="/recursos">Recursos</Link>
-            <Link href="/planos">Planos</Link>
+            <Link href={commercialHref("/recursos")}>Recursos</Link>
+            <Link href={commercialHref("/planos")}>Planos</Link>
           </nav>
 
           <div className={styles.headerActions}>
             <Link href="/login" className={styles.secondaryButton}>Entrar</Link>
-            <Link href={signupHref} className={styles.primaryButton}>Começar agora</Link>
+            <Link href={commercialHref("/cadastro")} className={styles.primaryButton}>Começar agora</Link>
           </div>
         </div>
 
         <nav className={styles.mobileNav} aria-label="Navegação comercial mobile">
           <Link href="/login" className={styles.mobileLoginLink}>Entrar</Link>
-          <Link href="/como-funciona">Como funciona</Link>
-          <Link href="/pedidos-e-atendimento">Pedidos</Link>
-          <Link href="/entrega-e-fidelizacao">Entrega</Link>
-          <Link href="/recursos">Recursos</Link>
-          <Link href="/planos">Planos</Link>
+          <Link href={commercialHref("/como-funciona")}>Como funciona</Link>
+          <Link href={commercialHref("/pedidos-e-atendimento")}>Pedidos</Link>
+          <Link href={commercialHref("/entrega-e-fidelizacao")}>Entrega</Link>
+          <Link href={commercialHref("/recursos")}>Recursos</Link>
+          <Link href={commercialHref("/planos")}>Planos</Link>
         </nav>
       </header>
 
@@ -60,9 +62,9 @@ export function MarketingShell({ children, signupHref = "/cadastro" }: { childre
             <p>Mais simples para pedir. Mais fácil para organizar a operação.</p>
           </div>
           <nav aria-label="Links do rodapé">
-            <Link href="/como-funciona">Como funciona</Link>
-            <Link href="/recursos">Recursos</Link>
-            <Link href="/planos">Planos</Link>
+            <Link href={commercialHref("/como-funciona")}>Como funciona</Link>
+            <Link href={commercialHref("/recursos")}>Recursos</Link>
+            <Link href={commercialHref("/planos")}>Planos</Link>
             <Link href="/login">Entrar</Link>
           </nav>
           <nav aria-label="Informações legais">

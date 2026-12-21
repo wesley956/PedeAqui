@@ -58,7 +58,16 @@ export async function createOrderFromCheckoutAction(formData: FormData) {
   const token = cookieStore.get(cartCookie)?.value;
   if (!token) redirect(`/m/${storeSlug}/carrinho`);
 
-  const result = await OrderService.createFromCheckout(storeSlug, token);
+  const result = await OrderService.createFromCheckout(storeSlug, token, "digital_menu", (scope) => {
+    after(async () => {
+      await ProductExperienceService.capture({ ...scope, userId: null }, {
+        eventName: "px.checkout.step",
+        outcome: "failure",
+        source: "server",
+        metadata: { step: "confirmation", action: "submit" },
+      });
+    });
+  });
   await finishCheckoutOrder(storeSlug, result);
 }
 
