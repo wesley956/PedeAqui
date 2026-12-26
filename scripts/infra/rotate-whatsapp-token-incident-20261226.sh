@@ -36,7 +36,10 @@ async function graph(label,path,method="GET"){const r=await fetch("https://graph
    const r=await fetch(u,{headers:{Authorization:"Bearer "+app+"|"+secret},signal:timeout()});
    const x=await r.json().catch(()=>null);const d=x?.data;
    safe("NEW_TOKEN_DEBUG",{http:r.status,valid:d?.is_valid===true,appMatches:String(d?.app_id??"")===String(app),type:["USER","SYSTEM_USER","PAGE","APP","BUSINESS_INTEGRATION_SYSTEM_USER"].includes(d?.type)?d.type:"OTHER_OR_UNAVAILABLE",hasMessaging:d?.scopes?.includes("whatsapp_business_messaging")===true,hasManagement:d?.scopes?.includes("whatsapp_business_management")===true,expiry:d?.expires_at===0?"NO_EXPIRY":Number.isFinite(d?.expires_at)?"DATED":"UNKNOWN"});
-  }else safe("NEW_TOKEN_DEBUG",{available:false});
+     const allowed=Boolean(r.ok&&d?.is_valid===true&&String(d.app_id)===String(app)&&d.type==="SYSTEM_USER"&&d.scopes?.includes("whatsapp_business_messaging")&&d.scopes?.includes("whatsapp_business_management"));
+   if(!allowed)process.exit(3);
+   safe("NEW_SYSTEM_USER_CERTIFIED",{verified:true});
+  }else{safe("NEW_TOKEN_DEBUG",{available:false});process.exit(3)}
  }
  const rows=await db("stores",{select:"id",slug:"eq.jack-cones",status:"eq.active"});
  if(rows.length!==1)process.exit(4);
@@ -48,7 +51,6 @@ async function graph(label,path,method="GET"){const r=await fetch("https://graph
  const w=await graph("WABA_MEMBERSHIP",waba+"/phone_numbers?fields=id&limit=200");
  const assetsOk=!!(p.ok&&p.p.id===phone&&w.ok&&w.p.data?.some(x=>x.id===phone));
  safe("NEW_TOKEN_ASSET_ACCESS",{verified:assetsOk});
- if(!same)process.exit(3);
  if(!assetsOk)process.exit(5);
  const owns=p=>Array.isArray(p?.data)&&p.data.some(x=>String(x.whatsapp_business_api_data?.id??x.id??"")===app);
  let a=await graph("SUBSCRIPTION_READ",waba+"/subscribed_apps");
@@ -58,6 +60,9 @@ async function graph(label,path,method="GET"){const r=await fetch("https://graph
  safe("META_CERTIFIED",{phone:true,waba:true,appSubscribed:true});
 })().catch(()=>{console.error("VALIDATION_NETWORK_OR_RUNTIME_ERROR");process.exit(9)})
 '
+# Resolve the newly certified identity into a shell variable without printing it.
+new_system_id=$(printf '%s' "$replacement" | docker exec -i "$active" node -e 'const e=process.env;const token=require("node:fs").readFileSync(0,"utf8").trim();fetch("https://graph.facebook.com/"+e.WHATSAPP_GRAPH_API_VERSION+"/me?fields=id",{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)}).then(async r=>{const p=await r.json();if(!r.ok||!/^\d{3,40}$/.test(p.id))process.exit(1);process.stdout.write(p.id)}).catch(()=>process.exit(1))')
+[[ "$new_system_id" =~ ^[0-9]{3,40}$ ]] || { echo "INVALID_SYSTEM_USER_ID"; exit 3; }
 # Recreate the exact running image and retain the original for rollback.
 candidate="pedeaqui-token-candidate-$(date +%s)"
 previous="pedeaqui-previous-$(date +%s)"
@@ -89,10 +94,11 @@ chmod 600 "$backup"
 cp -p "$config" "$nginxbackup"
 printf '%s' "$replacement" | python3 -c 'import pathlib,sys,re
 src=pathlib.Path(sys.argv[1]); dst=pathlib.Path(sys.argv[2]); token=sys.stdin.read()
-text=src.read_text(); pattern=r"(?m)^META_SYSTEM_USER_ACCESS_TOKEN=.*$"
-if len(re.findall(pattern,text))!=1: raise SystemExit("EXPECTED_SINGLE_TOKEN_LINE")
-dst.write_text(re.sub(pattern,lambda _: "META_SYSTEM_USER_ACCESS_TOKEN="+token,text))
-' "$envfile" "$newenv"
+text=src.read_text(); pattern=r"(?m)^META_SYSTEM_USER_ACCESS_TOKEN=.*$"; idpattern=r"(?m)^META_SYSTEM_USER_ID=.*$"
+if len(re.findall(pattern,text))!=1 or len(re.findall(idpattern,text))!=1: raise SystemExit("EXPECTED_SINGLE_TOKEN_AND_ID_LINES")
+text=re.sub(pattern,lambda _: "META_SYSTEM_USER_ACCESS_TOKEN="+token,text)
+dst.write_text(re.sub(idpattern,lambda _: "META_SYSTEM_USER_ID="+sys.argv[3],text))
+' "$envfile" "$newenv" "$new_system_id"
 unset replacement
 chmod 600 "$newenv"
 docker run -d --name "$candidate" --restart unless-stopped \
