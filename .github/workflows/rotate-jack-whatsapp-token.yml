@@ -1,0 +1,40 @@
+name: Rotate Jack WhatsApp technical credential
+on:
+  push:
+    branches: [incident/jack-whatsapp-20261226]
+    paths: [.github/workflows/rotate-jack-whatsapp-token.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  rotate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: production-vps
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate rotation script
+        run: bash -n scripts/infra/rotate-whatsapp-token-incident-20261226.sh
+      - name: Certify token and switch same image with rollback
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          NEW_TOKEN: ${{ secrets.WHATSAPP_ROTATION_TEMP_20261226 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" && test -n "$NEW_TOKEN"
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          scp -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            scripts/infra/rotate-whatsapp-token-incident-20261226.sh "root@$VPS_HOST:/opt/pedeaqui/incoming/rotate-whatsapp-token-incident-20261226.sh"
+          printf '%s\n' "$NEW_TOKEN" | ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes \
+            "root@$VPS_HOST" 'set -eu; trap "rm -f /opt/pedeaqui/incoming/rotate-whatsapp-token-incident-20261226.sh" EXIT; bash /opt/pedeaqui/incoming/rotate-whatsapp-token-incident-20261226.sh'
