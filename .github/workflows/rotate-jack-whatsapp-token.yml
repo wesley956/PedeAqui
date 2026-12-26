@@ -2,7 +2,7 @@ name: Rotate Jack WhatsApp technical credential
 on:
   push:
     branches: [incident/jack-whatsapp-20261226]
-    paths: [.github/workflows/rotate-jack-whatsapp-token.yml]
+    paths: [.github/workflows/rotate-jack-whatsapp-token.yml, scripts/infra/rotate-whatsapp-token-incident-20261226.sh]
 permissions:
   contents: read
 concurrency:
