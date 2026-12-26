@@ -25,8 +25,19 @@ async function graph(label,path,method="GET"){const r=await fetch("https://graph
 (async()=>{
  if(!/^v\d+\.\d+$/.test(version??"")||!app||!key||!e.META_SYSTEM_USER_ID)process.exit(2);
  const me=await graph("NEW_TOKEN_IDENTITY","me?fields=id");
- if(!me.ok||me.p.id!==e.META_SYSTEM_USER_ID){safe("SYSTEM_USER_MATCH",{verified:false});process.exit(3)}
- safe("SYSTEM_USER_MATCH",{verified:true});
+ if(!me.ok)process.exit(3);
+ const same=me.p.id===e.META_SYSTEM_USER_ID;
+ safe("SYSTEM_USER_MATCH",{verified:same});
+ if(!same){
+  const secret=e.META_APP_SECRET||e.WHATSAPP_APP_SECRET;
+  if(secret){
+   const u=new URL("https://graph.facebook.com/"+version+"/debug_token");
+   u.searchParams.set("input_token",token);
+   const r=await fetch(u,{headers:{Authorization:"Bearer "+app+"|"+secret},signal:timeout()});
+   const x=await r.json().catch(()=>null);const d=x?.data;
+   safe("NEW_TOKEN_DEBUG",{http:r.status,valid:d?.is_valid===true,appMatches:String(d?.app_id??"")===String(app),type:["USER","SYSTEM_USER","PAGE","APP","BUSINESS_INTEGRATION_SYSTEM_USER"].includes(d?.type)?d.type:"OTHER_OR_UNAVAILABLE",hasMessaging:d?.scopes?.includes("whatsapp_business_messaging")===true,hasManagement:d?.scopes?.includes("whatsapp_business_management")===true,expiry:d?.expires_at===0?"NO_EXPIRY":Number.isFinite(d?.expires_at)?"DATED":"UNKNOWN"});
+  }else safe("NEW_TOKEN_DEBUG",{available:false});
+ }
  const rows=await db("stores",{select:"id",slug:"eq.jack-cones",status:"eq.active"});
  if(rows.length!==1)process.exit(4);
  const cfg=await db("store_conversation_settings",{select:"whatsapp_phone_number_id,whatsapp_business_account_id,access_token_secret_ref,connection_mode",store_id:"eq."+rows[0].id});
@@ -35,7 +46,10 @@ async function graph(label,path,method="GET"){const r=await fetch("https://graph
  if(!/^\d{3,40}$/.test(phone)||!/^\d{3,40}$/.test(waba))process.exit(4);
  const p=await graph("PHONE_INSPECTION",phone+"?fields=id,quality_rating");
  const w=await graph("WABA_MEMBERSHIP",waba+"/phone_numbers?fields=id&limit=200");
- if(!p.ok||p.p.id!==phone||!w.ok||!w.p.data?.some(x=>x.id===phone))process.exit(5);
+ const assetsOk=!!(p.ok&&p.p.id===phone&&w.ok&&w.p.data?.some(x=>x.id===phone));
+ safe("NEW_TOKEN_ASSET_ACCESS",{verified:assetsOk});
+ if(!same)process.exit(3);
+ if(!assetsOk)process.exit(5);
  const owns=p=>Array.isArray(p?.data)&&p.data.some(x=>String(x.whatsapp_business_api_data?.id??x.id??"")===app);
  let a=await graph("SUBSCRIPTION_READ",waba+"/subscribed_apps");
  if(!a.ok)process.exit(6);
