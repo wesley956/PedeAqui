@@ -33,7 +33,7 @@ jobs:
           const e = process.env;
           const safe = (label, value) => console.log(label + ': ' + JSON.stringify(value));
           const timeout = () => AbortSignal.timeout(10000);
-          const token = e.META_SYSTEM_USER_ACCESS_TOKEN?.trim();
+          let token = e.META_SYSTEM_USER_ACCESS_TOKEN?.trim();
           const version = e.WHATSAPP_GRAPH_API_VERSION?.trim();
           const app = e.META_APP_ID?.trim();
           const key = e.SUPABASE_SERVICE_ROLE_KEY;
@@ -62,7 +62,18 @@ jobs:
             const phone=rows[0].whatsapp_phone_number_id;
             const waba=rows[0].whatsapp_business_account_id;
             if(!/^\d{3,40}$/.test(phone)||!/^\d{3,40}$/.test(waba))throw new Error('invalid_asset_identifiers');
-            const me=await graph('system_token_identity','me?fields=id');
+            let me=await graph('system_token_identity','me?fields=id');
+            if (!me.ok) {
+              const fallback=e.WHATSAPP_ACCESS_TOKEN?.trim();
+              const available=Boolean(fallback&&fallback!==token);
+              safe('existing_legacy_credential',{available});
+              if (!available) process.exit(8);
+              token=fallback;
+              me=await graph('legacy_token_identity','me?fields=id');
+              const same=Boolean(me.ok && e.META_SYSTEM_USER_ID && me.p.id===e.META_SYSTEM_USER_ID);
+              safe('legacy_is_same_system_user',{same});
+              if(!same)process.exit(9);
+            }
             safe('configured_system_user_matches',{matches:Boolean(me.ok && e.META_SYSTEM_USER_ID && me.p.id===e.META_SYSTEM_USER_ID)});
             const ph=await graph('phone_inspection',phone+'?fields=id,quality_rating');
             const wa=await graph('waba_phone_membership',waba+'/phone_numbers?fields=id&limit=200');
