@@ -1,0 +1,87 @@
+name: Jack WhatsApp targeted recovery diagnostic
+on:
+  push:
+    branches: [incident/jack-whatsapp-20261226]
+    paths: [.github/workflows/jack-whatsapp-recovery-diagnostic.yml]
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-production-vps
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: production-vps
+    steps:
+      - name: Validate existing channel and certify Jack WhatsApp access
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$VPS_HOST" && test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS"
+          install -d -m 700 ~/.ssh
+          trap 'rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts' EXIT
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+          ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes \
+            "root@$VPS_HOST" 'docker exec -i pedeaqui-production-ready node --input-type=module -' <<'NODE'
+          const e = process.env;
+          const safe = (label, value) => console.log(label + ': ' + JSON.stringify(value));
+          const timeout = () => AbortSignal.timeout(10000);
+          const token = e.META_SYSTEM_USER_ACCESS_TOKEN?.trim();
+          const version = e.WHATSAPP_GRAPH_API_VERSION?.trim();
+          const app = e.META_APP_ID?.trim();
+          const key = e.SUPABASE_SERVICE_ROLE_KEY;
+          if (!token || !/^v\d+\.\d+$/.test(version ?? '') || !app || !key || !e.NEXT_PUBLIC_SUPABASE_URL) {
+            safe('configuration', {tokenPresent: Boolean(token), graphVersionValid: /^v\d+\.\d+$/.test(version ?? ''), appIdPresent: Boolean(app), databaseConfigured: Boolean(key && e.NEXT_PUBLIC_SUPABASE_URL)});
+            process.exit(2);
+          }
+          async function db(table, query) {
+            const u = new URL('/rest/v1/' + table, e.NEXT_PUBLIC_SUPABASE_URL);
+            u.search = new URLSearchParams(query).toString();
+            const r = await fetch(u, {headers:{apikey:key, Authorization:'Bearer '+key},signal:timeout()});
+            if (!r.ok) throw new Error('database_status_' + r.status);
+            return r.json();
+          }
+          async function graph(label, path, method='GET') {
+            const r = await fetch('https://graph.facebook.com/'+version+'/'+path, {method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}, ...(method==='POST'?{body:'{}'}:{}),signal:timeout()});
+            const p = await r.json().catch(()=>null);
+            safe(label,{http:r.status,ok:r.ok && !p?.error,code:Number.isInteger(p?.error?.code)?p.error.code:null,subcode:Number.isInteger(p?.error?.error_subcode)?p.error.error_subcode:null});
+            return {ok:r.ok && Boolean(p) && !p.error,p};
+          }
+          try {
+            const stores=await db('stores',{select:'id',slug:'eq.jack-cones',status:'eq.active'});
+            if(stores.length!==1) throw new Error('store_scope_not_unique');
+            const rows=await db('store_conversation_settings',{select:'whatsapp_phone_number_id,whatsapp_business_account_id,access_token_secret_ref,connection_mode',store_id:'eq.'+stores[0].id});
+            if (rows.length!==1 || rows[0].access_token_secret_ref!=='META_SYSTEM_USER_ACCESS_TOKEN' || rows[0].connection_mode!=='coexistence') throw new Error('unexpected_store_configuration');
+            const phone=rows[0].whatsapp_phone_number_id;
+            const waba=rows[0].whatsapp_business_account_id;
+            if(!/^\d{3,40}$/.test(phone)||!/^\d{3,40}$/.test(waba))throw new Error('invalid_asset_identifiers');
+            const me=await graph('system_token_identity','me?fields=id');
+            safe('configured_system_user_matches',{matches:Boolean(me.ok && e.META_SYSTEM_USER_ID && me.p.id===e.META_SYSTEM_USER_ID)});
+            const ph=await graph('phone_inspection',phone+'?fields=id,quality_rating');
+            const wa=await graph('waba_phone_membership',waba+'/phone_numbers?fields=id&limit=200');
+            const verified=Boolean(ph.ok&&ph.p.id===phone&&wa.ok&&wa.p.data?.some(v=>v.id===phone));
+            safe('asset_scope_verified',{verified});
+            if(!verified) process.exit(3);
+            const ownsApp=p=>Array.isArray(p?.data)&&p.data.some(x=>String(x.whatsapp_business_api_data?.id??x.id??'')===app);
+            let s=await graph('subscription_read',waba+'/subscribed_apps');
+            if(!s.ok)process.exit(4);
+            if(!ownsApp(s.p)){
+              const a=await graph('subscription_revalidate',waba+'/subscribed_apps','POST');
+              if(!a.ok)process.exit(5);
+              s=await graph('subscription_confirm',waba+'/subscribed_apps');
+            }
+            const certified=Boolean(s.ok&&ownsApp(s.p));
+            safe('CERTIFICATION',{phoneVerified:verified,appSubscribed:certified});
+            if(!certified)process.exit(6);
+          } catch(err) {
+            safe('diagnostic_error',{kind:typeof err?.message==='string'&&/^(database_status_\d+|store_scope_not_unique|unexpected_store_configuration|invalid_asset_identifiers)$/.test(err.message)?err.message:'network_or_runtime_error'});
+            process.exit(7);
+          }
+          NODE
