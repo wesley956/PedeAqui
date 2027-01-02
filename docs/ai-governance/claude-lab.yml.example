@@ -1,0 +1,40 @@
+# TEMPLATE INATIVO: nunca instalar no repositório principal.
+# Antes de ativar exclusivamente em laboratório: pin por SHA oficial,
+# verificar permissões do app, plano/limites, variáveis e isolamento.
+name: Claude Code (isolated lab)
+on:
+  issue_comment:
+    types: [created]
+permissions: {}
+concurrency:
+  group: claude-lab
+  cancel-in-progress: false
+jobs:
+  develop:
+    if: >-
+      vars.CLAUDE_LAB_ENABLED == 'true' &&
+      github.repository == vars.CLAUDE_LAB_REPOSITORY &&
+      github.repository != 'wesley956/PedeAqui' &&
+      github.event.comment.user.login == 'wesley956' &&
+      github.event.comment.author_association == 'OWNER' &&
+      !github.event.issue.pull_request &&
+      startsWith(github.event.comment.body, '@claude ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Substitua v1 por SHA auditado antes de instalar.
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          claude_args: '--max-turns 8'
+# O app pode emitir seu próprio token de instalação: as permissões dele
+# precisam ser verificadas separadamente e limitadas ao laboratório.
+# Não adicionar API key, bots genéricos, dados reais ou segredos de produção.
