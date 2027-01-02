@@ -62,10 +62,7 @@ export default async function ProtectedLayout({ children }: { children: ReactNod
     throw error;
   }
 
-  const canSeeConversations = Boolean(
-    navigationAccess.context.storeId
-    && navigationAccess.permissionKeys.includes(PERMISSIONS.CONVERSATIONS_VIEW),
-  );
+  const canSeeConversations = navigationAccess.moduleAvailability.conversations.available;
   const [userGuide, humanAttentionAlert, customerMessages] = await Promise.all([
     UserGuideService.load(user.id),
     canSeeConversations ? HumanAttentionAlertService.load() : Promise.resolve(null),

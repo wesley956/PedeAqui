@@ -17,6 +17,8 @@ function friendly(error: unknown) {
     ["idempotency key reused with different payload", "Esta operação já foi enviada com outros dados. Atualize a tela e tente novamente."],
     ["received quantity exceeds ordered quantity", "A quantidade recebida ultrapassa o que foi pedido."],
     ["purchase order item snapshots are locked", "Itens e custos do pedido ficam travados após o envio. Use recebimento/correção para registrar divergências."],
+    ["invalid money value", "Informe um valor em reais com até duas casas decimais."],
+    ["money value is out of range", "O valor em reais está fora do intervalo permitido."],
     ["duplicate", "O mesmo insumo não pode aparecer duas vezes na mesma operação."],
     ["supplier item unavailable", "Este insumo não está no catálogo ativo do fornecedor."],
   ];

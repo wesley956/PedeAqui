@@ -20,13 +20,14 @@ type CaptureInput = {
   occurredAt?: string;
   source: "client" | "server" | "derived";
 };
+type CaptureScope = Pick<AccessContext, "organizationId" | "storeId"> & { userId: string | null };
 
 export class ProductExperienceService {
   /**
    * Best effort by contract: telemetry must never become part of a business
    * transaction or make a restaurant action fail.
    */
-  static async capture(context: AccessContext, input: CaptureInput): Promise<boolean> {
+  static async capture(context: CaptureScope, input: CaptureInput): Promise<boolean> {
     if (!context.storeId) return false;
     try {
       const admin = createAdminClient();

@@ -1,5 +1,9 @@
+import { FormDisclosure } from "@/components/ui/form-disclosure";
+import settingsStyles from "../settings-form.module.css";
 import Link from "next/link";
 import { AgentReconnectInstaller, AgentTokenCreator } from "@/features/printing/agent-token-creator";
+import { PrintingDiagnosticDownload } from "@/features/printing/agent-token-creator-client";
+import { loadRemotePrintingDiagnostics, RemotePrintingDiagnostics } from "@/features/printing/remote-diagnostics";
 import {
   cancelPrintJobAction,
   createPrinterAction,
@@ -93,12 +97,13 @@ function isVirtualPrinter(name: string) {
 export default async function PrintingSettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ setup?: string; test?: string }>;
+  searchParams: Promise<{ setup?: string; test?: string; diagnostic?: string }>;
 }) {
   const params = await searchParams;
-  const [config, monitor] = await Promise.all([
+  const [config, monitor, diagnosticSnapshot] = await Promise.all([
     PrintConfigService.snapshot(),
     PrintMonitorService.current(100),
+    loadRemotePrintingDiagnostics(),
   ]);
   const stationMap = new Map(config.stations.map((item) => [item.id, item.name]));
   const printerMap = new Map(config.printers.map((item) => [item.id, item.name]));
@@ -135,7 +140,6 @@ export default async function PrintingSettingsPage({
     <section className={styles.root}>
       <header className={`${styles.hero} ${printingReady ? styles.heroReady : ""}`}>
         <div>
-          <p className={styles.eyebrow}>Impressão de pedidos</p>
           <h1>{printingReady ? "Impressão funcionando" : "Vamos conectar sua impressora"}</h1>
           <p className={styles.hint}>{printingReady
             ? "O PedeAqui está recebendo comunicação da impressora e o destino dos pedidos está configurado."
@@ -147,6 +151,17 @@ export default async function PrintingSettingsPage({
           <SetupCheck number="3" title="Funcionando" done={printingReady} />
         </div>
       </header>
+
+      <article className={`card ${styles.card}`}>
+        <h2>Se um pedido não imprimir</h2>
+        <p>Confira o pedido no painel para a cozinha continuar o atendimento. Na Epson, confira papel e energia; no computador, confira a internet.</p>
+        <p>Se a impressão estiver aguardando, o pedido já está salvo. Evite refazer a compra ou reimprimir antes de conferir se alguma via saiu.</p>
+        <PrintingDiagnosticDownload />
+        {params.diagnostic === "requested" ? <p role="status">Solicitação registrada. Atualize os resultados depois que o computador se comunicar.</p> : null}
+        {params.diagnostic === "cancelled" ? <p role="status">Solicitação cancelada. Uma coleta já iniciada no computador pode terminar localmente.</p> : null}
+        {params.diagnostic === "unavailable" ? <p role="alert">Não foi possível registrar a ação. Confira sua permissão e aguarde um minuto antes de tentar novamente.</p> : null}
+        <RemotePrintingDiagnostics agents={config.agents} snapshot={diagnosticSnapshot} />
+      </article>
 
       {params.setup === "printer_ready" ? (
         <div className={styles.successBanner} role="status">
@@ -281,7 +296,8 @@ export default async function PrintingSettingsPage({
           <div className={styles.grid}>
             <article className={styles.list}>
               <h2>Adicionar impressora manualmente</h2>
-              <form action={createPrinterAction} className={styles.form}>
+              <FormDisclosure summary="Adicionar impressora manualmente" className={settingsStyles.details}>
+              <form aria-label="Adicionar impressora manualmente" action={createPrinterAction} className={styles.form}>
                 <Field name="name" label="Nome para identificar" placeholder="Ex.: Impressora da cozinha" required />
                 <label className={styles.field}>
                   <span>Conexão</span>
@@ -307,12 +323,14 @@ export default async function PrintingSettingsPage({
                 </label>
                 <button type="submit" className={`${styles.primary} ${styles.wide}`}>Adicionar manualmente</button>
               </form>
+              </FormDisclosure>
             </article>
 
             <article className={styles.list}>
               <h2>Locais de impressão</h2>
               <p className={styles.hint}>Ex.: Cozinha, Chapa, Balcão ou Expedição.</p>
-              <form action={createPrintStationAction} className={styles.form}>
+              <FormDisclosure summary="Adicionar local de impressão" className={settingsStyles.details}>
+              <form aria-label="Adicionar local de impressão" action={createPrintStationAction} className={styles.form}>
                 <Field name="name" label="Nome" placeholder="Ex.: Cozinha" required />
                 <Field name="code" label="Identificador" placeholder="cozinha" required pattern="[a-z0-9][a-z0-9_-]{1,39}" />
                 <label className={styles.field}>
@@ -321,6 +339,7 @@ export default async function PrintingSettingsPage({
                 </label>
                 <button type="submit" className={styles.primary}>Criar local</button>
               </form>
+              </FormDisclosure>
               {config.stations.map((station) => <div className={styles.item} key={station.id}><strong>{station.name}</strong><span className={styles.hint}>{stationKindLabels[station.kind] ?? "Operação"} · {station.active ? "ativo" : "inativo"}</span></div>)}
             </article>
           </div>
@@ -362,7 +381,7 @@ export default async function PrintingSettingsPage({
                 <div className={styles.actions}>
                   {job.status === "failed" ? <form action={retryPrintJobAction}><input type="hidden" name="jobId" value={job.id} /><button className={styles.secondary}>Tentar novamente</button></form> : null}
                   {job.status === "pending" || job.status === "failed" ? <form action={cancelPrintJobAction}><input type="hidden" name="jobId" value={job.id} /><button className={styles.danger}>Cancelar</button></form> : null}
-                  <form action={reprintJobAction} className={styles.reprintForm}><input type="hidden" name="jobId" value={job.id} /><input name="reason" required minLength={3} maxLength={500} placeholder="Motivo" className={styles.input} /><button className={styles.secondary}>Reimprimir</button></form>
+                  <form action={reprintJobAction} className={styles.reprintForm}><input type="hidden" name="jobId" value={job.id} /><input aria-label={`Motivo da reimpressão ${job.display_number ? `do pedido #${job.display_number}` : "avulsa"}`} name="reason" required minLength={3} maxLength={500} placeholder="Motivo" className={styles.input} /><button className={styles.secondary}>Reimprimir</button></form>
                 </div>
               </div>
             ))}

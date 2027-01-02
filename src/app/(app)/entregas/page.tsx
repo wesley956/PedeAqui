@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { deliveryBoardStage } from "@/features/delivery/board-stage";
 import { DeliveryBoard } from "@/features/delivery/delivery-board";
 import { DeliveryRealtime } from "@/features/delivery/delivery-realtime";
 import { DeliverySla } from "@/features/delivery/delivery-sla";
@@ -7,6 +8,7 @@ import { DeliveryOperationsService } from "@/server/delivery/delivery-operations
 import { ExternalDeliveryPolicyService } from "@/server/delivery/external-delivery-policy-service";
 import { RouteTrackingService } from "@/server/delivery/route-tracking-service";
 import { RouteTrackingPanel } from "@/features/delivery/route-tracking-panel";
+import { PageHeader } from "@/components/ui/page-header";
 
 function address(order: Awaited<ReturnType<typeof DeliveryOperationsService.loadOperations>>["deliveries"][number]) {
   const line = [order.address_street_snapshot, order.address_number_snapshot].filter(Boolean).join(", ");
@@ -38,25 +40,17 @@ export default async function DeliveryOperationsPage() {
     external_delivery: externalDeliveryByOrder[order.id] ?? null,
   }));
   const externallyManagedOpen = boardDeliveries.filter((order) => Boolean(order.external_delivery)).length;
+  const stages = open.map(deliveryBoardStage);
 
   return <section className={styles.page}>
-    <header className={styles.header}>
-      <div>
-        <p className={styles.eyebrow}>OPERAÇÃO</p>
-        <h1>Entregas</h1>
-        <p className="muted">Veja o que está aguardando, quem está levando cada pedido e o que precisa de atenção.</p>
-        <DeliveryRealtime storeId={data.context.storeId} showStatus />
-      </div>
-      <div className={styles.headerActions}>
-        <Link href="/configuracoes/entrega" className={styles.secondaryLink}>Configurar entrega</Link>
-        {data.canManageDrivers ? <Link href="/configuracoes/entregadores" className={styles.secondaryLink}>Gerenciar entregadores</Link> : null}
-      </div>
-    </header>
+    <PageHeader title="Entregas" description="Veja o que está aguardando, quem está levando cada pedido e o que precisa de atenção." status={<DeliveryRealtime storeId={data.context.storeId} showStatus />} actions={<><Link href="/configuracoes/entrega" className={styles.secondaryLink}>Configurar entrega</Link>{data.canManageDrivers ? <Link href="/configuracoes/entregadores" className={styles.secondaryLink}>Gerenciar entregadores</Link> : null}</>} />
 
     <div className={styles.metrics} aria-label="Resumo das entregas">
       <Metric label="Abertas" value={open.length} />
-      <Metric label="Aguardando" value={open.filter((item) => ["pending", "awaiting_assignment"].includes(item.fulfillment_status)).length} />
-      <Metric label="Em rota" value={open.filter((item) => item.fulfillment_status === "out_for_delivery").length} />
+      <Metric label="Aguardando expedição" value={stages.filter((stage) => stage === "waiting").length} />
+      <Metric label="Aguardando saída" value={stages.filter((stage) => stage === "assigned" || stage === "picked_up").length} />
+      <Metric label="Em rota" value={stages.filter((stage) => stage === "route").length} />
+      <Metric label="Em preparação" value={stages.filter((stage) => stage === "preparing").length} />
       <Metric label="Entrega por parceiros" value={externallyManagedOpen} />
       <Metric label="Entregadores em serviço" value={data.drivers.filter((driver) => driver.active && driver.on_duty).length} />
     </div>

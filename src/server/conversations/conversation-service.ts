@@ -2,8 +2,8 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { messagePreview, type ConversationStatus } from "@/server/conversations/model";
 import { inboxFilterSchema, conversationReplyInputSchema, conversationTemplateReplyInputSchema, conversationTransitionInputSchema, type ConversationReplyInput, type ConversationTemplateReplyInput, type ConversationTransitionInput } from "@/server/conversations/schemas";
 import { CONVERSATION_MEDIA_BUCKET, MAX_AGENT_MEDIA_BYTES, conversationMediaPath, safeMediaFilename, validateConversationMedia, type ConversationMediaKind } from "@/server/conversations/media-policy";
@@ -336,7 +336,7 @@ async function loadMessagePageForScope(
 export class ConversationService {
   static async loadInbox(input?: string | InboxLoadInput) {
     const options: InboxLoadInput = typeof input === "string" ? { filter: input } : input ?? {};
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const filter = inboxFilterSchema.catch("all").parse(options.filter);
@@ -413,7 +413,7 @@ export class ConversationService {
   }
 
   static async loadConversation(conversationId: string) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const conversation = await scopedConversation(conversationId, context.organizationId, storeId);
@@ -458,7 +458,7 @@ export class ConversationService {
   }
 
   static async loadConversationMessages(conversationId: string, input?: MessagePageInput) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     const storeId = requireStoreId(context.storeId);
     await scopedConversation(conversationId, context.organizationId, storeId);
     return loadMessagePageForScope(context.organizationId, storeId, conversationId, input);
@@ -466,7 +466,7 @@ export class ConversationService {
 
   static async transition(input: ConversationTransitionInput) {
     const values = conversationTransitionInputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_MANAGE);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     await scopedConversation(values.conversationId, context.organizationId, storeId);
@@ -485,7 +485,7 @@ export class ConversationService {
   }
 
   static async markRead(conversationId: string) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     await scopedConversation(conversationId, context.organizationId, storeId);
@@ -496,7 +496,7 @@ export class ConversationService {
 
   static async sendAgentText(input: ConversationReplyInput) {
     const values = conversationReplyInputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_REPLY);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_REPLY);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const conversation = await scopedConversation(values.conversationId, context.organizationId, storeId);
@@ -564,7 +564,7 @@ export class ConversationService {
     caption?: string;
     clientMessageId?: string;
   }) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_REPLY);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_REPLY);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const conversation = await scopedConversation(input.conversationId, context.organizationId, storeId);
@@ -688,7 +688,7 @@ export class ConversationService {
 
   static async sendAgentTemplate(input: ConversationTemplateReplyInput) {
     const values = conversationTemplateReplyInputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_REPLY);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_REPLY);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const conversation = await scopedConversation(values.conversationId, context.organizationId, storeId);

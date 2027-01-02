@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 
 export function ConversationRealtime({ storeId }: { storeId: string }) {
   const router = useRouter();
@@ -29,15 +29,15 @@ export function ConversationRealtime({ storeId }: { storeId: string }) {
         "postgres_changes",
         { event: "*", schema: "public", table: "conversations", filter: scope.filter },
         scheduleRefresh,
-      )
-      .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          reconnecting = true;
-        } else if (status === "SUBSCRIBED" && reconnecting) {
-          reconnecting = false;
-          scheduleRefresh();
-        }
-      });
+      );
+    subscribeRealtimeChannel(channel, (status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        reconnecting = true;
+      } else if (status === "SUBSCRIBED" && reconnecting) {
+        reconnecting = false;
+        scheduleRefresh();
+      }
+    });
 
     const resume = () => {
       if (document.visibilityState === "visible") scheduleRefresh();

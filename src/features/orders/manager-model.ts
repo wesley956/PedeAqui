@@ -18,12 +18,22 @@ export type OrderManagerRow = {
   created_at: string;
   updated_at: string;
   external?: ExternalOrderPresentation | null;
+  /** Itens do pedido para a lista do celular (nome, quantidade, opções escolhidas e observação). */
+  items_preview?: OrderItemPreview[] | null;
 };
+
+export type OrderItemPreview = { name: string; quantity: number; options: string[]; note: string | null };
+
+/** "2× Coca-Cola 2L · 1× Caixa com 30 salgados" */
+export function orderItemsSummary(items: readonly OrderItemPreview[] | null | undefined) {
+  if (!items || items.length === 0) return null;
+  return items.map((item) => `${item.quantity}× ${item.name}`).join(" · ");
+}
 
 export type OrderLane = "new" | "confirmed" | "preparing" | "ready" | "finished";
 export type OperationalOrderBucket = "new" | "preparing" | "ready" | "queued" | "history";
 
-export const ORDER_ATTENTION_MINUTES = 30;
+export const ORDER_ATTENTION_MINUTES = 60;
 
 export const orderLaneLabels: Record<OrderLane, string> = {
   new: "Novos",
@@ -65,6 +75,16 @@ export function elapsedLabel(createdAt: string, now = Date.now()) {
   return minutes ? `${hours}h ${minutes}m` : `${hours}h`;
 }
 
+/** The 60-minute operational deadline is measured from the server-created order timestamp. */
+export function orderCountdownLabel(createdAt: string, now = Date.now(), limitMinutes = ORDER_ATTENTION_MINUTES) {
+  const created = Date.parse(createdAt);
+  if (!Number.isFinite(created)) return "Prazo indisponível";
+  const remainingMs = created + limitMinutes * 60_000 - now;
+  if (remainingMs <= 0) return "Atrasado";
+  const seconds = Math.ceil(remainingMs / 1_000);
+  return `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export function isOrderAttentionLate(order: Pick<OrderManagerRow, "order_status" | "created_at">, now = Date.now(), thresholdMinutes = ORDER_ATTENTION_MINUTES) {
   if (["completed", "canceled", "rejected"].includes(order.order_status)) return false;
   return elapsedMinutes(order.created_at, now) >= thresholdMinutes;
@@ -101,4 +121,15 @@ export function completionBlockers(order: Pick<OrderManagerRow, "order_status" |
 
   if (!paymentAllowsOrderCompletion(order.payment_status)) blockers.push("pagamento ainda não está liquidado");
   return blockers;
+}
+
+/** Presentation order only: never changes workflow or payment eligibility. */
+export function sortOrdersForAttention(orders: readonly OrderManagerRow[]) {
+  const stagePriority: Record<OperationalOrderBucket, number> = { new: 0, ready: 1, queued: 2, preparing: 3, history: 5 };
+  const priority = (order: OrderManagerRow) => canCompleteFromManager(order) ? 4 : stagePriority[deriveOperationalBucket(order)];
+  const created = (order: OrderManagerRow) => {
+    const value = Date.parse(order.created_at);
+    return Number.isFinite(value) ? value : Number.MAX_SAFE_INTEGER;
+  };
+  return [...orders].sort((a, b) => priority(a) - priority(b) || created(a) - created(b) || a.display_number - b.display_number);
 }

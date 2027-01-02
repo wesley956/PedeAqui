@@ -3,6 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import {
   cashRegisterInputSchema,
   cashRegisterUpdateSchema,
@@ -53,7 +54,7 @@ async function scopedSession(sessionId: string, organizationId: string, storeId:
 
 export class CashService {
   static async loadDashboard() {
-    const context = await authorize(PERMISSIONS.CASH_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("cash", PERMISSIONS.CASH_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
 
@@ -113,7 +114,7 @@ export class CashService {
 
   static async createRegister(input: CashRegisterInput) {
     const values = cashRegisterInputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CASH_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("cash", PERMISSIONS.CASH_MANAGE);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("cash_create_register_internal", {
@@ -125,7 +126,7 @@ export class CashService {
 
   static async updateRegister(registerId: string, input: CashRegisterUpdateInput) {
     const values = cashRegisterUpdateSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CASH_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("cash", PERMISSIONS.CASH_MANAGE);
     const storeId = requireStoreId(context.storeId);
     await scopedRegister(registerId, context.organizationId, storeId);
     const admin = createAdminClient();
@@ -138,7 +139,7 @@ export class CashService {
 
   static async openSession(input: CashOpenSessionInput) {
     const values = cashOpenSessionSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CASH_OPEN);
+    const context = await ModuleAccessService.requireWithPermission("cash", PERMISSIONS.CASH_OPEN);
     const storeId = requireStoreId(context.storeId);
     await scopedRegister(values.cashRegisterId, context.organizationId, storeId);
     const admin = createAdminClient();
@@ -156,7 +157,7 @@ export class CashService {
   static async manualMovement(input: CashManualMovementInput) {
     const values = cashManualMovementSchema.parse(input);
     const permission = values.type === "supply" ? PERMISSIONS.CASH_SUPPLY : PERMISSIONS.CASH_WITHDRAW;
-    const context = await authorize(permission);
+    const context = await ModuleAccessService.requireWithPermission("cash", permission);
     const storeId = requireStoreId(context.storeId);
     await scopedSession(values.sessionId, context.organizationId, storeId);
     const admin = createAdminClient();
@@ -174,7 +175,7 @@ export class CashService {
 
   static async closeSession(input: CashCloseSessionInput) {
     const values = cashCloseSessionSchema.parse(input);
-    const context = await authorize(PERMISSIONS.CASH_CLOSE);
+    const context = await ModuleAccessService.requireWithPermission("cash", PERMISSIONS.CASH_CLOSE);
     const storeId = requireStoreId(context.storeId);
     await scopedSession(values.sessionId, context.organizationId, storeId);
     const admin = createAdminClient();

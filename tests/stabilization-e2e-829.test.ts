@@ -28,9 +28,9 @@ const validBase = {
 describe("stabilization #829 commercial journey", () => {
   it("keeps the public journey connected from menu to secure tracking and operational history", () => {
     expect(read("src/app/m/[slug]/page.tsx")).toContain("MenuBrowser");
-    expect(read("src/app/m/[slug]/produto/[id]/page.tsx")).toContain("addToCartAction");
+    expect((read("src/app/m/[slug]/produto/[id]/page.tsx") + read("src/features/menu/product-detail.tsx"))).toContain("addToCartAction");
     expect(read("src/app/m/[slug]/carrinho/page.tsx")).toContain("/checkout");
-    expect(read("src/app/m/[slug]/checkout/page.tsx")).toContain("confirmCheckoutOrderAction");
+    expect(read("src/features/checkout/express-actions.ts")).toContain("confirmCheckoutOrderAction");
     expect(read("src/features/checkout/confirm-order-action.ts")).toContain("createOrderFromCheckoutAction");
     expect(read("src/app/m/[slug]/pedido/[id]/page.tsx")).toContain("PublicOrderService");
     expect(read("src/server/orders/order-service.ts")).toContain("listHistory");
@@ -97,7 +97,7 @@ describe("stabilization #829 commercial journey", () => {
 
   it("creates the core order before optional customer/WhatsApp/PIX side effects", () => {
     const actions = read("src/features/orders/actions.ts");
-    const create = actions.indexOf("OrderService.createFromCheckout(storeSlug, token)");
+    const create = actions.indexOf("OrderService.createFromCheckout(storeSlug, token,");
     const notificationContext = actions.indexOf("OrderNotificationContextService.capture", create);
     const whatsapp = actions.indexOf('scheduleOrderWhatsAppNotifications("checkout.order_created", result.order_id)', create);
     const pix = actions.indexOf("scheduleOrderPixCharge", create);

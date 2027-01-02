@@ -62,7 +62,7 @@ export function Dialog({ open, title, description, children, primaryAction, seco
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    const handleClose = () => onClose();
+    const handleClose = () => { if (open && !dialog.open) onClose(); };
     const handleCancel = (event: Event) => { event.preventDefault(); onClose(); };
     dialog.addEventListener("close", handleClose);
     dialog.addEventListener("cancel", handleCancel);
@@ -70,7 +70,7 @@ export function Dialog({ open, title, description, children, primaryAction, seco
       dialog.removeEventListener("close", handleClose);
       dialog.removeEventListener("cancel", handleCancel);
     };
-  }, [onClose]);
+  }, [open, onClose]);
 
   return (
     <dialog ref={ref} className={styles.dialog} aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}>

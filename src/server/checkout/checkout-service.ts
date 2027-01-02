@@ -1,5 +1,7 @@
 import "server-only";
 
+import { z } from "zod";
+
 import { createAdminClient } from "@/lib/supabase/admin";
 import { CartService } from "@/server/cart/cart-service";
 import { hashCartToken } from "@/server/cart/cart-token";
@@ -94,27 +96,47 @@ export class CheckoutService {
     }));
   }
 
+  private static async schedulingAllowed(store: StoreRef) {
+    const { data, error } = await createAdminClient().from("store_menu_settings")
+      .select("allow_scheduling").eq("organization_id", store.organization_id).eq("store_id", store.id).maybeSingle();
+    if (error) throw error;
+    return data?.allow_scheduling ?? true;
+  }
+
   static async load(storeSlug: string, token: string, recognitionToken: string | null = null) {
     const cartResult = await this.requireCart(storeSlug, token);
     const admin = createAdminClient();
-    const [session, methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled] = await Promise.all([
+    const [session, methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled, allowScheduling] = await Promise.all([
       this.getSession(admin, cartResult.cart.id),
       StorePaymentMethodService.listForStore(cartResult.store.organization_id, cartResult.store.id),
       PublicMenuService.getMenu(storeSlug),
       CustomerRecognitionService.resolve(cartResult.store.organization_id, cartResult.store.id, recognitionToken),
       this.listDeliveryNeighborhoods(admin, cartResult.store),
-      StoreModuleStateService.isEnabled(cartResult.store.organization_id, cartResult.store.id, "growth"),
+      StoreModuleStateService.isAvailableUnderPlan(cartResult.store.organization_id, cartResult.store.id, "growth"),
+      this.schedulingAllowed(cartResult.store),
     ]);
     if (!menu) throw new CheckoutError("menu_unavailable", "Cardápio indisponível");
-    return { ...cartResult, session, paymentMethods: methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled };
+    return { ...cartResult, session, paymentMethods: methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled, allowScheduling };
   }
 
   static async saveIdentity(storeSlug: string, token: string, input: CheckoutIdentityInput) {
-    const values = this.parseInput(checkoutIdentitySchema.safeParse(input), "invalid_identity", "Confira seu nome, WhatsApp e e-mail");
+    const parsed = checkoutIdentitySchema.safeParse(input);
+    if (!parsed.success) {
+      if (parsed.error.issues.some((issue) => issue.path[0] === "phone")) {
+        throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
+      }
+      throw new CheckoutError("invalid_identity", "Confira seu nome, WhatsApp e e-mail");
+    }
+    const values = parsed.data;
+    let phoneNormalized: string | null;
+    try {
+      phoneNormalized = normalizePhone(values.phone);
+    } catch {
+      throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
+    }
+    if (!phoneNormalized) throw new CheckoutError("invalid_phone", "Informe um WhatsApp válido");
     const cartResult = await this.requireCart(storeSlug, token);
     const admin = createAdminClient();
-    const phoneNormalized = normalizePhone(values.phone);
-    if (!phoneNormalized) throw new CheckoutError("invalid_phone", "Telefone inválido");
     const { data: existing, error: customerError } = await admin.from("customers").select("id")
       .eq("organization_id", cartResult.store.organization_id).eq("phone_normalized", phoneNormalized).is("deleted_at", null).maybeSingle();
     if (customerError) throw customerError;
@@ -148,6 +170,9 @@ export class CheckoutService {
     const cartResult = await this.requireCart(storeSlug, token);
     let scheduledFor: string | null = null;
     if (values.mode === "scheduled") {
+      if (!await this.schedulingAllowed(cartResult.store)) {
+        throw new CheckoutError("scheduling_disabled", "Esta loja recebe somente pedidos para agora. Atualize a página para continuar.");
+      }
       try {
         const timezone = cartResult.store.timezone || "America/Sao_Paulo";
         scheduledFor = assertScheduledWindow(zonedLocalDateTimeToUtc(values.localDateTime, timezone)).toISOString();
@@ -216,6 +241,15 @@ export class CheckoutService {
     });
   }
 
+  /** E-mail exigido pelo Pix online, informado na etapa de pagamento. */
+  static async savePaymentEmail(storeSlug: string, token: string, email: string) {
+    const parsed = z.string().trim().email().max(254).safeParse(email);
+    if (!parsed.success) throw new CheckoutError("invalid_payment_email", "Informe um e-mail válido para o Pix");
+    const cartResult = await this.requireCart(storeSlug, token);
+    const admin = createAdminClient();
+    await this.upsertSession(admin, cartResult.store, cartResult.cart.id, { customer_email: parsed.data });
+  }
+
   static async savePayment(storeSlug: string, token: string, input: CheckoutPaymentInput) {
     const values = this.parseInput(checkoutPaymentSchema.safeParse(input), "invalid_payment", "Escolha uma forma de pagamento válida");
     const cartResult = await this.requireCart(storeSlug, token);
@@ -224,7 +258,7 @@ export class CheckoutService {
       values.method === "pix" ? this.getSession(admin, cartResult.cart.id) : Promise.resolve(null),
       StorePaymentMethodService.listForStore(cartResult.store.organization_id, cartResult.store.id),
     ]);
-    if (values.method === "pix" && !session?.customer_email) throw new CheckoutError("pix_email_required", "Informe seu e-mail em Seus dados para gerar o Pix online");
+    if (values.method === "pix" && !session?.customer_email) throw new CheckoutError("pix_email_required", "Informe seu e-mail em Pagamento para gerar o Pix online");
     const selected = values.method === "custom"
       ? methods.find((item) => item.method === "custom" && item.customPaymentMethodId === values.customPaymentMethodId && item.enabled)
       : methods.find((item) => item.method === values.method && item.enabled);

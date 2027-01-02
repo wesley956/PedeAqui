@@ -5,6 +5,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { saveUserGuideProgressAction } from "@/features/user-guide/actions";
 import { guideProgress, type UserGuideStatus, type UserGuideStep } from "@/features/user-guide/guide-model";
 import styles from "./new-user-guide.module.css";
+import { NavigationIcon } from "@/components/ui/navigation-icon";
+import { OPEN_GUIDE_EVENT } from "@/features/user-guide/guide-events";
 
 export function NewUserGuide({
   initialStatus,
@@ -19,6 +21,7 @@ export function NewUserGuide({
 }) {
   const router = useRouter();
   const pathname = usePathname();
+  const isPdvSale = pathname === "/pdv";
   const searchParams = useSearchParams();
   const [open, setOpen] = useState(autoOpen);
   const [runtimeStatus, setRuntimeStatus] = useState<UserGuideStatus>(initialStatus);
@@ -51,6 +54,13 @@ export function NewUserGuide({
     // The first persistence only marks the automatic run as started.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoOpen]);
+
+  useEffect(() => {
+    // No celular não há botão flutuante: o guia abre pelo menu da conta ou pelo "Mais".
+    const openFromMenu = () => setOpen(true);
+    window.addEventListener(OPEN_GUIDE_EVENT, openFromMenu);
+    return () => window.removeEventListener(OPEN_GUIDE_EVENT, openFromMenu);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -96,13 +106,13 @@ export function NewUserGuide({
 
   return (
     <>
-      <button className={styles.trigger} type="button" onClick={reopen} aria-label="Abrir assistente do PedeAqui">
+      {!allDone && !isPdvSale ? <button className={styles.trigger} type="button" onClick={reopen} aria-label="Abrir assistente do PedeAqui">
         <span className={styles.triggerIcon} aria-hidden>{allDone ? "✓" : "?"}</span>
         <span className={styles.triggerText}>
           <strong>{isSetupChecklist ? "Configuração" : "Guia"}</strong>
           {isSetupChecklist ? <small>{progress.completed}/{progress.total} pronto</small> : <small>Ajuda por área</small>}
         </span>
-      </button>
+      </button> : null}
 
       {activeStep && !open ? (
         <aside className={styles.coach} aria-live="polite">
@@ -112,7 +122,7 @@ export function NewUserGuide({
           </div>
           <strong className={styles.coachTitle}>{activeStep.title}</strong>
           <p>{activeStep.description}</p>
-          {activeStep.tip ? <div className={styles.tip}><span aria-hidden>💡</span><span>{activeStep.tip}</span></div> : null}
+          {activeStep.tip ? <div className={styles.tip}><NavigationIcon name="tip" /><span>{activeStep.tip}</span></div> : null}
           {activeStep.completionLabel ? <div className={styles.detected} data-done={activeStep.state === "done"}>{activeStep.state === "done" ? "✓" : "○"} {activeStep.completionLabel}</div> : null}
           <div className={styles.coachActions}>
             <button className={styles.secondary} type="button" onClick={() => router.refresh()} disabled={isPending}>Verificar progresso</button>
@@ -165,7 +175,7 @@ export function NewUserGuide({
                       <span className={styles.stateLabel}>{step.state === "done" ? "Pronto" : step.state === "todo" ? "Pendente" : "Conhecer"}</span>
                     </div>
                     <p>{step.description}</p>
-                    {step.completionLabel ? <small>{step.completionLabel}</small> : null}
+                    {step.completionLabel && step.state === "done" ? <small>{step.completionLabel}</small> : null}
                   </div>
                   {step.href ? (
                     <button className={step.state === "done" ? styles.secondary : styles.taskAction} type="button" onClick={() => openTask(step, index + 1)}>

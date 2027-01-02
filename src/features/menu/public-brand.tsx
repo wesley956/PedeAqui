@@ -1,5 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { PedeAquiLogo } from "@/components/brand/pedeaqui-brand";
+import { FallbackImage } from "@/components/ui/fallback-image";
 import styles from "./public-brand.module.css";
 
 function channelToLinear(channel: number) {
@@ -23,7 +24,7 @@ function contrastRatio(first: number, second: number) {
   return (lighter + 0.05) / (darker + 0.05);
 }
 
-function contrastText(hex: string) {
+export function contrastText(hex: string) {
   const background = relativeLuminance(hex);
   const dark = "#171717";
   const white = "#FFFFFF";
@@ -36,10 +37,31 @@ export function restaurantBrandVars(primaryColor: string) {
   return { "--restaurant-primary": primaryColor, "--restaurant-on-primary": contrastText(primaryColor) } as CSSProperties;
 }
 
+/**
+ * Aplica a cor da loja sobre os tokens de marca do PedeAqui em todas as telas públicas.
+ * Fontes, cantos e componentes continuam do PedeAqui; só a cor de destaque muda.
+ */
+export function publicStoreThemeVars(primaryColor: string) {
+  const onBrand = contrastText(primaryColor);
+  const pressed = `color-mix(in srgb, ${primaryColor} 86%, #000)`;
+  return {
+    ...restaurantBrandVars(primaryColor),
+    "--brand-primary": primaryColor,
+    "--brand-primary-hover": pressed,
+    "--brand-primary-active": pressed,
+    "--brand-highlight": primaryColor,
+    "--text-on-brand": onBrand,
+    "--accent": primaryColor,
+    "--accent-strong": pressed,
+    "--focus-ring": primaryColor,
+  } as CSSProperties;
+}
+
 export function RestaurantBrand({ name, logoUrl, primaryColor, children }: { name: string; logoUrl: string | null; primaryColor: string; children?: ReactNode }) {
   const initial = name.trim().charAt(0).toLocaleUpperCase("pt-BR") || "R";
+  const fallback = <div className={styles.fallback} aria-label={`Identidade ${name}`}>{initial}</div>;
   return <div className={styles.restaurantBrand} style={restaurantBrandVars(primaryColor)}>
-    {logoUrl ? <img src={logoUrl} alt={`Logo ${name}`} className={styles.logo} width={74} height={74} /> : <div className={styles.fallback} aria-label={`Identidade ${name}`}>{initial}</div>}
+    {logoUrl ? <FallbackImage src={logoUrl} alt={`Logo ${name}`} className={styles.logo} width={74} height={74} fallback={fallback} /> : fallback}
     <div className={styles.copy}><h1 className={styles.name}>{name}</h1>{children}</div>
   </div>;
 }

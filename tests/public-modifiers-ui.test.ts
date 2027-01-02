@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 const selector = readFileSync("src/features/menu/modifier-group-selector.tsx", "utf8");
-const page = readFileSync("src/app/m/[slug]/produto/[id]/page.tsx", "utf8");
+const page = (readFileSync("src/app/m/[slug]/produto/[id]/page.tsx", "utf8") + readFileSync("src/features/menu/product-detail.tsx", "utf8"));
 const adminPage = readFileSync("src/app/(app)/cardapio/adicionais/page.tsx", "utf8");
 
 describe("public modifier selector", () => {
@@ -33,7 +33,7 @@ describe("public modifier selector", () => {
 
   it("keeps server-side add-to-cart as final authority", () => {
     expect(page).toContain("addToCartAction");
-    expect(page).toContain("O PedeAqui recalcula produto e adicionais no servidor");
+    expect(readFileSync("src/features/menu/product-purchase-bar.tsx", "utf8")).toContain("o servidor recalcula o preço ao adicionar ao carrinho");
   });
 
   it("disables modifier groups when the product or store is unavailable", () => {

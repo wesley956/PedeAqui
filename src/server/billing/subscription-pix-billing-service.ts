@@ -16,6 +16,8 @@ function mapProviderStatus(status: "pending" | "paid" | "expired" | "canceled" |
   return status === "canceled" ? "cancelled" : status;
 }
 
+type SubscriptionPixStatus = ReturnType<typeof mapProviderStatus>;
+
 function referenceMonth(value: string) {
   const date = new Date(value);
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -292,29 +294,32 @@ export class SubscriptionPixBillingService {
   }
 
   static async reconcileCharge(chargeId: string, actorUserId?: string) {
-    const credentials = await PlatformBillingSourceService.credentials({ requireBillingEnabled: false });
     const admin = createAdminClient();
-    const actor = actorUserId ?? await systemActor();
     const { data: charge, error: chargeError } = await admin
       .from("subscription_pix_charges")
-      .select("id,provider_order_id,amount_cents,status")
+      .select("id,provider_order_id,external_reference,amount_cents,status")
       .eq("id", chargeId)
       .single();
     if (chargeError) throw chargeError;
-    if (!charge.provider_order_id) throw new Error("PIX charge has no provider order id");
     if (charge.status === "paid") return { status: "paid" as const, paymentRecorded: false, idempotent: true };
+    if (!charge.provider_order_id) throw new Error("PIX charge has no provider order id");
 
+    const credentials = await PlatformBillingSourceService.credentials({ requireBillingEnabled: false });
     const provider = new MercadoPagoOrderProvider(credentials.access_token);
     const order = await provider.getOrder(charge.provider_order_id);
+    if (order.providerOrderId !== charge.provider_order_id || order.externalReference !== charge.external_reference) {
+      throw new Error("PIX reconciliation order reference mismatch");
+    }
     if (order.amountCents !== charge.amount_cents) throw new Error("PIX reconciliation amount mismatch");
     const status = mapProviderStatus(order.status);
 
     if (status === "paid") {
-      const confirmation = await this.confirmPaidCharge(charge.id, order, actor);
+      const confirmation = await this.confirmPaidCharge(charge.id, order, actorUserId ?? await systemActor());
       return { status: "paid" as const, paymentRecorded: !confirmation.idempotent, idempotent: confirmation.idempotent };
     }
 
-    const { error: updateError } = await admin
+    // A provider response can arrive after another reconciliation has already settled the charge.
+    const { data: updated, error: updateError } = await admin
       .from("subscription_pix_charges")
       .update({
         provider_payment_id: order.providerPaymentId,
@@ -327,9 +332,20 @@ export class SubscriptionPixBillingService {
         paid_at: null,
         updated_at: new Date().toISOString(),
       })
-      .eq("id", charge.id);
+      .eq("id", charge.id)
+      .eq("status", charge.status)
+      .select("status")
+      .maybeSingle();
     if (updateError) throw updateError;
-    return { status, paymentRecorded: false, idempotent: false };
+    if (updated) return { status, paymentRecorded: false, idempotent: false };
+
+    const { data: latest, error: latestError } = await admin
+      .from("subscription_pix_charges")
+      .select("status")
+      .eq("id", charge.id)
+      .single();
+    if (latestError) throw latestError;
+    return { status: latest.status as SubscriptionPixStatus, paymentRecorded: false, idempotent: true };
   }
 
   private static async confirmPaidCharge(

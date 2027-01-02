@@ -69,6 +69,39 @@ export async function disconnectMercadoPagoOAuthAction() {
   refreshPaymentSettings();
 }
 
+export async function togglePagBankAction(formData: FormData) {
+  await OrderPaymentProviderConfigService.setPagBankEnabledCurrentStore(formData.get("enabled") === "on");
+  refreshPaymentSettings();
+}
+
+export async function disconnectPagBankAction() {
+  await OrderPaymentProviderConfigService.disconnectPagBankCurrentStore();
+  refreshPaymentSettings();
+}
+
+export async function saveInfinitePayAction(_state: { error: string | null; saved: boolean }, formData: FormData) {
+  try {
+    await OrderPaymentProviderConfigService.configureInfinitePayCurrentStore({
+      handle: String(formData.get("handle") ?? ""),
+      apiKey: String(formData.get("apiKey") ?? ""),
+    });
+    refreshPaymentSettings();
+    return { error: null, saved: true };
+  } catch {
+    return { error: "Não foi possível salvar. Confira a InfiniteTag e a chave. Para trocar de conta, resolva antes as cobranças pendentes da conta anterior.", saved: false };
+  }
+}
+
+export async function toggleInfinitePayAction(formData: FormData) {
+  await OrderPaymentProviderConfigService.setInfinitePayEnabledCurrentStore(formData.get("enabled") === "on");
+  refreshPaymentSettings();
+}
+
+export async function disconnectInfinitePayAction() {
+  await OrderPaymentProviderConfigService.disconnectInfinitePayCurrentStore();
+  refreshPaymentSettings();
+}
+
 function refreshPaymentSettings() {
   revalidatePath("/configuracoes/pagamentos");
   revalidatePath("/m/[slug]/checkout", "page");

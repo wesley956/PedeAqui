@@ -3,6 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { hashCartToken } from "@/server/cart/cart-token";
 import { isWhatsAppOrderStep } from "@/server/conversations/whatsapp-smart-order-service";
 
@@ -51,7 +52,7 @@ function safeOrder(row: InboxOrderRow) {
 
 export class InboxContextService {
   static async load(conversationId: string) {
-    const access = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const access = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     if (!access.storeId) throw new Error("Selecione uma unidade para acessar Conversas.");
     const storeId = access.storeId;
     const admin = createAdminClient();

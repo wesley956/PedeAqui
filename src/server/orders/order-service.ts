@@ -38,9 +38,27 @@ type OrderModifierRow = {
   group_name_snapshot: string;
   modifier_name_snapshot: string;
   unit_price_cents: number;
+  quantity?: number;
 };
 
 export type OrderCreationChannel = "digital_menu" | "whatsapp";
+type CheckoutConfirmationFailure = (scope: { organizationId: string; storeId: string }) => void;
+
+// These are the business rejections raised by create_order_from_checkout_internal.
+const checkoutConfirmationRejections = new Set([
+  "cart unavailable",
+  "checkout not reviewed",
+  "cart changed after review",
+  "checkout identity incomplete",
+  "checkout fulfillment incomplete",
+  "delivery not validated",
+  "checkout payment incomplete",
+  "checkout schedule expired",
+  "cart contains invalid items",
+  "cart is empty",
+  "benefits changed; review checkout again",
+  "invalid cash change",
+]);
 
 function requireStoreId(storeId: string | null) {
   if (!storeId) throw new Error("An active store is required");
@@ -87,25 +105,47 @@ export class OrderService {
     return { order_id: order.id, display_number: Number(order.display_number), created: false };
   }
 
-  static async createFromCheckout(storeSlug: string, token: string, channel: OrderCreationChannel = "digital_menu") {
-    const accessToken = deriveOrderAccessToken(token);
+  static async recoverFromCheckout(storeSlug: string, token: string) {
     const existing = await this.findExistingByCartToken(storeSlug, token);
-    if (existing) return { ...existing, accessToken };
+    return existing ? { ...existing, accessToken: deriveOrderAccessToken(token) } : null;
+  }
+
+  static async createFromCheckout(
+    storeSlug: string,
+    token: string,
+    channel: OrderCreationChannel = "digital_menu",
+    onConfirmationFailure?: CheckoutConfirmationFailure,
+  ) {
+    const existing = await this.recoverFromCheckout(storeSlug, token);
+    if (existing) return existing;
+    const accessToken = deriveOrderAccessToken(token);
 
     const reviewed = await CheckoutService.review(storeSlug, token);
     if (!reviewed.review.ready) {
       throw new CheckoutError("checkout_not_ready", reviewed.review.blockers.map((item) => item.message).join(" "));
     }
 
-    const admin = createAdminClient();
-    const { data, error } = await admin.rpc("create_order_from_checkout_internal", {
-      p_store_id: reviewed.store.id,
-      p_token_hash: hashCartToken(token),
-      p_order_access_token_hash: hashOrderAccessToken(accessToken),
-      p_channel: channel,
-    });
-    if (error) throw error;
-    return { ...createResultSchema.parse(data), accessToken };
+    try {
+      const admin = createAdminClient();
+      const { data, error } = await admin.rpc("create_order_from_checkout_internal", {
+        p_store_id: reviewed.store.id,
+        p_token_hash: hashCartToken(token),
+        p_order_access_token_hash: hashOrderAccessToken(accessToken),
+        p_channel: channel,
+      });
+      if (error) throw error;
+      return { ...createResultSchema.parse(data), accessToken };
+    } catch (error) {
+      const rejected =
+        error !== null && typeof error === "object" &&
+        "code" in error && error.code === "P0001" &&
+        "message" in error && typeof error.message === "string" &&
+        checkoutConfirmationRejections.has(error.message);
+      if (!rejected) {
+        onConfirmationFailure?.({ organizationId: reviewed.store.organization_id, storeId: reviewed.store.id });
+      }
+      throw error;
+    }
   }
 
   static async list() {
@@ -123,7 +163,7 @@ export class OrderService {
     const orders = [];
     for (let from = 0; ; from += operationalPageSize) {
       const { data, error } = await admin.from("orders")
-        .select("id, display_number, channel, fulfillment_type, order_status, payment_status, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
+        .select("id, display_number, channel, fulfillment_type, order_status, payment_status, payment_method_snapshot, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
         .eq("organization_id", context.organizationId)
         .eq("store_id", storeId)
         .not("order_status", "in", "(completed,rejected,canceled)")
@@ -137,7 +177,7 @@ export class OrderService {
     // ativos/agendados do quadro. O histórico completo permanece paginado à parte.
     const recentSince = new Date(Date.now() - recentFinalizedWindowMs).toISOString();
     const { data: recentFinalized, error: recentError } = await admin.from("orders")
-      .select("id, display_number, channel, fulfillment_type, order_status, payment_status, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
+      .select("id, display_number, channel, fulfillment_type, order_status, payment_status, payment_method_snapshot, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
       .eq("organization_id", context.organizationId)
       .eq("store_id", storeId)
       .in("order_status", ["completed", "rejected", "canceled"])
@@ -156,7 +196,7 @@ export class OrderService {
     const pageSize = Math.min(100, Math.max(10, Math.trunc(input.pageSize ?? 30)));
     const search = historySearchSchema.parse(input.search ?? "");
     let query = admin.from("orders")
-      .select("id, display_number, channel, fulfillment_type, order_status, payment_status, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
+      .select("id, display_number, channel, fulfillment_type, order_status, payment_status, payment_method_snapshot, production_status, fulfillment_status, customer_name_snapshot, total_cents, scheduled_for, created_at, updated_at")
       .eq("organization_id", context.organizationId)
       .eq("store_id", storeId)
       .in("order_status", ["completed", "rejected", "canceled"]);
@@ -227,7 +267,7 @@ export class OrderService {
     const itemIds = (items ?? []).map((item) => item.id);
     const modifiersResult = itemIds.length > 0
       ? await admin.from("order_item_modifiers")
-        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents")
+        .select("order_item_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents, quantity")
         .eq("organization_id", context.organizationId).eq("store_id", storeId)
         .in("order_item_id", itemIds).order("created_at")
       : { data: [], error: null };
