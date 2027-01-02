@@ -7,6 +7,7 @@ import { ConversationMediaService } from "@/server/conversations/conversation-me
 import { ConversationService } from "@/server/conversations/conversation-service";
 import { ConversationSettingsService } from "@/server/conversations/settings-service";
 import { DeliveryOperationsService } from "@/server/delivery/delivery-operations-service";
+import { DriverHistoryPolicyService } from "@/server/delivery/driver-history-policy-service";
 import { DriverMobileAccessService } from "@/server/delivery/driver-mobile-access-service";
 import { RouteTrackingService } from "@/server/delivery/route-tracking-service";
 import { DiningService } from "@/server/dining/dining-service";
@@ -54,6 +55,7 @@ describe("commercial module server authorization", () => {
     { module: "deliveries", permission: PERMISSIONS.DELIVERY_ASSIGN, call: () => DeliveryOperationsService.markWaiting(itemId) },
     { module: "deliveries", permission: PERMISSIONS.DELIVERY_ASSIGN, call: () => DeliveryOperationsService.assign(itemId, itemId, null) },
     { module: "driver", permission: PERMISSIONS.DELIVERY_VIEW, call: () => DeliveryOperationsService.loadDriverView() },
+    { module: "driver", permission: PERMISSIONS.DELIVERY_MANAGE, call: () => DriverHistoryPolicyService.set(true) },
     { module: "driver", permission: PERMISSIONS.DELIVERY_UPDATE, call: () => DeliveryOperationsService.selfClaim(itemId) },
     { module: "driver", permission: PERMISSIONS.DELIVERY_MANAGE, call: () => DriverMobileAccessService.createInvitation({ driverId: itemId }) },
     { module: "driver", permission: PERMISSIONS.DELIVERY_UPDATE, call: () => RouteTrackingService.startForDelivery(itemId) },
@@ -96,6 +98,14 @@ describe("commercial module server authorization", () => {
     createAdminClient.mockReturnValueOnce({ rpc });
     await expect(FinanceService.createAccount({ name: "Conta teste", accountType: "bank" })).resolves.toEqual({ id: itemId });
     expect(rpc).toHaveBeenCalledWith("financial_create_account_internal", expect.objectContaining({ p_store_id: context.storeId }));
+  });
+
+  it("does not read courier history settings when the driver module is unavailable", async () => {
+    const denial = new ModuleUnavailableError("driver", "not_in_plan");
+    vi.spyOn(ModuleAccessService, "require").mockRejectedValueOnce(denial);
+    await expect(DriverHistoryPolicyService.get()).resolves.toBeNull();
+    expect(authorize).toHaveBeenCalledWith(PERMISSIONS.DELIVERY_VIEW);
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it("keeps creating a group subject to the multiunit feature after the scale module is available", async () => {

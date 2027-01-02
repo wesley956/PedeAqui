@@ -37,6 +37,9 @@ export function resolveModuleAvailability(input: ResolveModuleAvailabilityInput)
     return { moduleKey: definition.key, available: false, reason: "not_supported_by_profile", missingDependencies: [] };
   }
 
+  if (!input.entitlementAllowed) {
+    return { moduleKey: definition.key, available: false, reason: "not_in_plan", missingDependencies: [] };
+  }
   if (!input.storeEnabled) {
     return { moduleKey: definition.key, available: false, reason: "disabled_by_store", missingDependencies: [] };
   }
@@ -46,9 +49,6 @@ export function resolveModuleAvailability(input: ResolveModuleAvailabilityInput)
     return { moduleKey: definition.key, available: false, reason: "missing_dependency", missingDependencies };
   }
 
-  if (!input.entitlementAllowed) {
-    return { moduleKey: definition.key, available: false, reason: "not_in_plan", missingDependencies: [] };
-  }
 
   if (definition.permissionsAny.length > 0 && !definition.permissionsAny.some((key) => input.grantedPermissions.has(key))) {
     return { moduleKey: definition.key, available: false, reason: "permission_denied", missingDependencies: [] };
