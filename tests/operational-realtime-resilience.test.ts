@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { applyOperationalRowEvent } from "@/features/operations/use-operational-realtime";
 import { subscribeRealtimeChannel } from "@/lib/supabase/realtime";
+import { safeProductMetadata } from "@/server/product-experience/contracts";
 
 type Row = { id: string; created_at: string; order_status: string; value: number };
 const active = (row: Row) => row.order_status !== "completed";
@@ -46,5 +47,27 @@ describe("realtime operacional resiliente", () => {
     expect(manager).not.toContain("router.refresh();");
     expect(kitchen).toContain("resolveKitchenRealtimeOrderAction");
     expect(kitchen).toContain("key={order.id}");
+  });
+  it("ignora callbacks do canal descartado e preserva o contexto categorizado de conexão", () => {
+    const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
+    expect(hook).toMatch(/disposed = true;[\s\S]*removeChannel\(channel\)/);
+    expect(hook).toMatch(/await resolver\.current\(raw\)[\s\S]*?if \(disposed\) return;/);
+    expect(hook).toContain('case "CHANNEL_ERROR": updateStatus("degraded", "channel_error")');
+    expect(hook).toContain('case "TIMED_OUT": updateStatus("degraded", "timed_out")');
+    expect(hook).toContain('case "CLOSED": updateStatus("degraded", "closed")');
+    expect(safeProductMetadata("px.realtime.connection", {
+      reason: "timed_out", browser_online: true, visibility: "hidden", error_message: "raw provider error",
+    })).toEqual({ reason: "timed_out", browser_online: true, visibility: "hidden" });
+  });
+
+  it("preserva o helper de assinatura e inicia cada canal em connecting", () => {
+    const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
+    expect(hook).toContain('subscribeRealtimeChannel(channel, (next) =>');
+    expect(hook).toContain('statusRef.current = "connecting"');
+    expect(hook).toMatch(/queueMicrotask\(\(\) => \{\s*if \(disposed \|\| statusRef\.current !== "connecting"\) return;\s*setStatus\("connecting"\);\s*\}\);/);
+    expect(hook).not.toMatch(/statusRef\.current = "connecting";\s*setStatus\("connecting"\)/);
+    expect(hook).toContain('if (!disposed && navigator.onLine) router.refresh()');
+    expect(hook).toContain('if (statusRef.current === "connected") reconcile()');
+    expect(hook).toContain('if (statusRef.current !== "connected") reconcile()');
   });
 });

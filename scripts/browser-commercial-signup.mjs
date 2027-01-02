@@ -1010,10 +1010,75 @@ async function verifyCheckoutErrorFocus(browser, store) {
   }
 }
 
-async function verifyOrderJourney(browser) {
+async function interruptRealtimeOnOrder(operator, incoming, submitOrder) {
+  const companion = await operator.context().newPage();
+  const liveBadge = (page, state) => page.locator(`.operational-realtime-status[data-status="${state}"]:visible`);
+  const diagnostics = { operatorSocketAttempts: 0, companionSocketAttempts: 0, serverReplies: {} };
+  let operatorSocket;
+  let pauseRealtime = false;
+  const isLocalRealtime = url => url.host === new URL(supabase).host && url.pathname === "/realtime/v1/websocket";
+  companion.on("websocket", socket => {
+    if (isLocalRealtime(new URL(socket.url()))) diagnostics.companionSocketAttempts += 1;
+  });
+  await operator.routeWebSocket(isLocalRealtime, async socket => {
+    diagnostics.operatorSocketAttempts += 1;
+    if (pauseRealtime) {
+      await socket.close({ code: 1011, reason: "Isolated fixture network interruption" });
+      return;
+    }
+    operatorSocket = socket;
+    const server = socket.connectToServer();
+    server.onMessage(message => {
+      socket.send(message);
+      if (typeof message !== "string") return;
+      try {
+        const frame = JSON.parse(message);
+        const [topic, event, body] = Array.isArray(frame) ? frame.slice(2) : [frame.topic, frame.event, frame.payload];
+        if (typeof topic === "string" && topic.includes("operational:orders:") && event === "phx_reply") {
+          const status = body?.status === "ok" ? "ok" : "error";
+          diagnostics.serverReplies[status] = (diagnostics.serverReplies[status] ?? 0) + 1;
+        }
+      } catch {
+        // The diagnostic only counts recognized Phoenix replies.
+      }
+    });
+  });
+  try {
+    await Promise.all([openFixturePage(operator, "/pedidos"), openFixturePage(companion, "/pedidos")]);
+    const companionOrder = companion.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
+    await Promise.all([
+      liveBadge(operator, "connected").waitFor({ timeout: 45_000 }),
+      liveBadge(companion, "connected").waitFor({ timeout: 45_000 }),
+    ]);
+    assert.ok(operatorSocket, "The disposable orders panel opened a real Realtime socket");
+    pauseRealtime = true;
+    await operatorSocket.close({ code: 1011, reason: "Isolated fixture network interruption" });
+    await liveBadge(operator, "degraded").waitFor();
+    await submitOrder();
+    await Promise.all([incoming.waitFor({ timeout: 45_000 }), companionOrder.waitFor({ timeout: 45_000 })]);
+    assert.equal(await liveBadge(operator, "degraded").count(), 1);
+    assert.equal(await liveBadge(companion, "connected").count(), 1);
+    pauseRealtime = false;
+    await liveBadge(operator, "connected").waitFor({ timeout: 60_000 });
+    assert.equal(await incoming.count(), 1);
+    assert.equal(await companionOrder.count(), 1);
+  } catch (error) {
+    const readBadge = async page => page.locator(".operational-realtime-status").evaluateAll(items => items.map(item => item.dataset.status));
+    const [operatorStates, companionStates] = await Promise.all([readBadge(operator), readBadge(companion)]);
+    console.log("REALTIME_FIXTURE_STATE", JSON.stringify({ ...diagnostics, operatorStates, companionStates }));
+    throw error;
+  } finally {
+    await companion.close();
+  }
+}
+
+
+async function verifyOrderJourney(browser, { verifyRealtime = false } = {}) {
   const { owner, store } = await prepareOrderFixture(browser);
-  await verifySoldOutCart(browser, store);
-  await verifyCheckoutErrorFocus(browser, store);
+  if (!verifyRealtime) {
+    await verifySoldOutCart(browser, store);
+    await verifyCheckoutErrorFocus(browser, store);
+  }
 
   const customer = await pageFor(browser);
   await openFixturePage(customer, `/m/${store.slug}`);
@@ -1065,16 +1130,30 @@ async function verifyOrderJourney(browser) {
   await customer.goto(checkoutUrl);
   const operator = await pageFor(browser, {
     viewport: { width: 1366, height: 900 }, storageState: await owner.context().storageState(),
+    // Only for the isolated Chromium fixture; the application uses wss in production.
+    bypassCSP: verifyRealtime,
   });
   await owner.context().close();
   const alertFeedReady = operator.waitForResponse(response =>
-    new URL(response.url()).pathname === "/api/order-alert/events" && response.ok());
-  await openFixturePage(operator, "/pedidos");
-  await alertFeedReady;
+    new URL(response.url()).pathname === "/api/order-alert/events" && response.ok(),
+    { timeout: 60_000 }).then(() => null, error => error);
   const incoming = operator.getByText("Cliente Homologação", { exact: true }).filter({ visible: true });
-  assert.equal(await incoming.count(), 0);
-  await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
-  await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  const submitOrder = async () => {
+    const alertFeedError = await alertFeedReady;
+    if (alertFeedError) throw alertFeedError;
+    assert.equal(await incoming.count(), 0);
+    await customer.getByRole("button", { name: /Confirmar pedido/ }).dblclick();
+    await customer.waitForURL(`**/m/${store.slug}/pedido/**`);
+  };
+  if (verifyRealtime) {
+    await interruptRealtimeOnOrder(operator, incoming, submitOrder);
+    const orders = await read(admin.from("orders").select("id").eq("organization_id", store.organization_id).eq("store_id", store.id));
+    assert.equal(orders.length, 1);
+    checks.orderVisibleOnceInBothTabsDespiteRealtimeInterruption = true;
+    return;
+  }
+  await openFixturePage(operator, "/pedidos");
+  await submitOrder();
   const orders = await read(admin.from("orders").select("id,display_number,fulfillment_type,payment_method_snapshot,total_cents")
     .eq("organization_id", store.organization_id).eq("store_id", store.id));
   assert.equal(orders.length, 1);
@@ -1897,6 +1976,7 @@ async function verifyMerchantOperationsForms(browser) {
 
 const browser = await (useWebKit ? webkit : chromium).launch();
 const verifyPlans = process.argv.includes("--plans");
+const verifyRealtime = process.argv.includes("--realtime");
 const verifyPromotions = process.argv.includes("--promotions");
 const verifyOrders = process.argv.includes("--order-layout");
 const verifyMerchants = process.argv.includes("--merchant-layout");
@@ -1952,13 +2032,13 @@ try {
   } else if (verifyMerchantForms) {
     await verifyMerchantOperationsForms(browser);
   } else {
-    await verifyOrderJourney(browser);
+    await verifyOrderJourney(browser, { verifyRealtime });
   }
 } finally {
   await browser.close();
   await mkdir("artifacts/browser-homologation", { recursive: true });
   const scenario = verifyMerchantForms ? "merchant-operations-forms" : verifyCashAndDining ? "cash-dining" : verifyProductionDelivery ? "production-delivery-layout" : verifyMerchants ? "merchant-layout" : verifyOrders ? "order-layout"
-    : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : "commercial-signup";
+    : verifyPlans ? "commercial-plan-signup" : verifyPromotions ? "commercial-promotion" : verifyRealtime ? "commercial-realtime" : "commercial-signup";
   const evidenceName = scenario + (useWebKit ? "-webkit" : "") + ".json";
   await writeFile(`artifacts/browser-homologation/${evidenceName}`, JSON.stringify(checks, null, 2) + "\n");
 }

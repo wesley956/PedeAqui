@@ -20,7 +20,7 @@ export type ProductExperienceOutcome = z.infer<typeof productExperienceOutcome>;
 
 const allowedMetadataKeys: Record<ProductExperienceEventName, ReadonlySet<string>> = {
   "px.order.action": new Set(["action", "surface", "workflow_mode", "result"]),
-  "px.realtime.connection": new Set(["surface", "state", "previous_state", "transport"]),
+  "px.realtime.connection": new Set(["surface", "state", "previous_state", "transport", "reason", "browser_online", "visibility"]),
   "px.operation.pause": new Set(["action", "reason_category"]),
   "px.onboarding.step": new Set(["step", "action"]),
   "px.checkout.step": new Set(["step", "action", "fulfillment_type"]),
