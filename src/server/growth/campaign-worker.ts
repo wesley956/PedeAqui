@@ -48,8 +48,7 @@ async function deferIfSuppressed(job: Job, workerId: string, messageId?: string)
 
 async function processOne(job: Job, workerId: string) {
   const admin = createAdminClient();
-  const moduleEnabledPromise = StoreModuleStateService.isEnabled(job.organization_id, job.store_id, "growth");
-  const [campaign, occurrence, preference, customer, settings, channel] = await Promise.all([
+  const [campaign, occurrence, preference, customer, settings, channel, moduleEnabled] = await Promise.all([
     admin.from("campaigns").select("id,status,template_name,template_language,template_data,content,content_version").eq("id", job.campaign_id).eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle(),
     job.occurrence_id
       ? admin.from("campaign_occurrences").select("id,status,content_snapshot,content_version,template_name_snapshot,template_language_snapshot,template_data_snapshot").eq("id", job.occurrence_id).eq("campaign_id", job.campaign_id).eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle()
@@ -58,9 +57,10 @@ async function processOne(job: Job, workerId: string) {
     admin.from("customers").select("name,phone_normalized").eq("id", job.customer_id).eq("organization_id", job.organization_id).is("deleted_at", null).maybeSingle(),
     admin.from("store_operational_settings").select("growth_campaigns_enabled").eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle(),
     admin.from("store_conversation_settings").select("whatsapp_enabled,connection_status,whatsapp_phone_number_id,access_token_secret_ref").eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle(),
+    StoreModuleStateService.isAvailableUnderPlan(job.organization_id, job.store_id, "growth"),
   ]);
   for (const result of [campaign, occurrence, preference, customer, settings, channel]) if (result.error) throw result.error;
-  if (!(await moduleEnabledPromise)) { await finish(job, workerId, { status: "failed_transient", errorCode: "growth_module_disabled", reason: "Crescimento está pausado para a unidade.", retryAfterSeconds: 3600 }); return "skipped" as const; }
+  if (!moduleEnabled) { await finish(job, workerId, { status: "failed_transient", errorCode: "growth_module_disabled", reason: "Crescimento está indisponível para a unidade.", retryAfterSeconds: 3600 }); return "skipped" as const; }
   if (!campaign.data || !["running", "scheduled"].includes(campaign.data.status)) { await finish(job, workerId, { status: "failed_permanent", errorCode: "campaign_unavailable", reason: "Campanha encerrada ou indisponível." }); return "failed" as const; }
   if (!settings.data?.growth_campaigns_enabled) { await finish(job, workerId, { status: "failed_permanent", errorCode: "campaigns_disabled", reason: "Campanhas foram desativadas para a unidade." }); return "failed" as const; }
   if (preference.data?.status !== "consented") { await finish(job, workerId, { status: "skipped_opt_out", errorCode: "not_eligible", reason: "Consentimento ausente ou opt-out registrado antes do envio." }); return "skipped" as const; }
@@ -106,7 +106,7 @@ async function processOne(job: Job, workerId: string) {
     admin.from("customers").select("phone_normalized").eq("id", job.customer_id).eq("organization_id", job.organization_id).is("deleted_at", null).maybeSingle(),
     admin.from("store_operational_settings").select("growth_campaigns_enabled").eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle(),
     admin.from("store_conversation_settings").select("whatsapp_enabled,connection_status,whatsapp_phone_number_id,access_token_secret_ref").eq("organization_id", job.organization_id).eq("store_id", job.store_id).maybeSingle(),
-    StoreModuleStateService.isEnabled(job.organization_id, job.store_id, "growth"),
+    StoreModuleStateService.isAvailableUnderPlan(job.organization_id, job.store_id, "growth"),
   ]);
   for (const result of [sendCampaign, sendPreference, sendCustomer, sendSettings, sendChannel]) if (result.error) throw result.error;
   if (!sendCampaign.data || !["running", "scheduled"].includes(sendCampaign.data.status)) { await finish(job, workerId, { status: "failed_permanent", errorCode: "campaign_canceled", reason: "Campanha cancelada antes do envio." }); return "failed" as const; }

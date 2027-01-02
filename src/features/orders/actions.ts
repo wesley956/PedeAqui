@@ -12,6 +12,7 @@ import { CustomerRecognitionService } from "@/server/customers/recognition-servi
 import { CUSTOMER_RECOGNITION_MAX_AGE_SECONDS, customerRecognitionCookieName } from "@/server/customers/recognition-token";
 import { IfoodOrderLifecycleService } from "@/server/integrations/providers/ifood/ifood-order-lifecycle-service";
 import { orderCookieName } from "@/server/orders/order-token";
+import { recentOrdersCookieName, recentOrdersCookieOptions, rememberRecentOrder } from "@/server/orders/recent-order-token";
 import { routeOrderManagerLifecycle } from "@/server/orders/order-manager-lifecycle-router";
 import { OrderQuickFinishService } from "@/server/orders/order-quick-finish-service";
 import { OrderService } from "@/server/orders/order-service";
@@ -57,8 +58,42 @@ export async function createOrderFromCheckoutAction(formData: FormData) {
   const token = cookieStore.get(cartCookie)?.value;
   if (!token) redirect(`/m/${storeSlug}/carrinho`);
 
-  const result = await OrderService.createFromCheckout(storeSlug, token);
-  await OrderNotificationContextService.capture(result.order_id, result.accessToken);
+  const result = await OrderService.createFromCheckout(storeSlug, token, "digital_menu", (scope) => {
+    after(async () => {
+      await ProductExperienceService.capture({ ...scope, userId: null }, {
+        eventName: "px.checkout.step",
+        outcome: "failure",
+        source: "server",
+        metadata: { step: "confirmation", action: "submit" },
+      });
+    });
+  });
+  await finishCheckoutOrder(storeSlug, result);
+}
+
+/** Recover an existing order without saving or submitting the converted cart again. */
+export async function recoverCheckoutOrderAction(formData: FormData) {
+  const storeSlug = String(formData.get("storeSlug") ?? "");
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(storeSlug)) redirect("/");
+  const token = (await cookies()).get(cartCookieName(storeSlug))?.value;
+  if (!token) return;
+  const result = await OrderService.recoverFromCheckout(storeSlug, token);
+  if (result) await finishCheckoutOrder(storeSlug, result);
+}
+
+async function finishCheckoutOrder(storeSlug: string, result: { order_id: string; accessToken: string }) {
+  const cookieStore = await cookies();
+  const cartCookie = cartCookieName(storeSlug);
+  cookieStore.set(recentOrdersCookieName(storeSlug), rememberRecentOrder(cookieStore.get(recentOrdersCookieName(storeSlug))?.value, { orderId: result.order_id, accessToken: result.accessToken }), recentOrdersCookieOptions(storeSlug));
+  try {
+    await OrderNotificationContextService.capture(result.order_id, result.accessToken);
+  } catch (error) {
+    // A transport failure after commit must not hide a successfully created order.
+    logger.warn("checkout_notification_context_failed", {
+      orderId: result.order_id,
+      errorType: error instanceof Error ? error.name : "unknown",
+    });
+  }
   scheduleOrderWhatsAppNotifications("checkout.order_created", result.order_id);
   scheduleOrderPixCharge(result.order_id);
   cookieStore.set(orderCookieName(storeSlug, result.order_id), result.accessToken, {

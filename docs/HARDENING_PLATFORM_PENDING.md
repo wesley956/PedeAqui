@@ -4,9 +4,9 @@ Este arquivo registra ajustes administrativos que não são mutações de códig
 
 ## GitHub — proteção da `main`
 
-Estado auditado em 2026-08-18: `main` ainda aparece como não protegida.
+Estado verificado em 2026-12-14. A API retorna `protected: true` para a branch `main`. A regra também vale para administradores.
 
-Configuração alvo:
+Configuração aplicada:
 
 - exigir Pull Request antes de merge;
 - exigir o status check do workflow `CI` / job `validate` antes de merge;
@@ -16,7 +16,7 @@ Configuração alvo:
 
 ## Supabase Auth — proteção contra senhas vazadas
 
-Estado auditado em 2026-08-18: o Security Advisor ainda informa `Leaked Password Protection Disabled`.
+Estado verificado em 2026-12-14. O Security Advisor informa `Leaked Password Protection Disabled`. A organização usa o plano Free. A proteção está disponível a partir do Pro. [Documentação do Supabase](https://supabase.com/docs/guides/auth/password-security#password-strength-and-leaked-password-protection).
 
 Configuração alvo, quando o plano do projeto oferecer o recurso:
 

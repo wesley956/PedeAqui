@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { trackProductExperience } from "@/lib/product-experience/client";
 
 const REFRESH_COALESCE_MS = 200;
@@ -66,7 +66,7 @@ export function DeliveryRealtime({
         scheduleRefresh,
       );
     }
-    channel.subscribe((next) => {
+    subscribeRealtimeChannel(channel, (next) => {
       if (next === "SUBSCRIBED") updateStatus("connected");
       else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) updateStatus("error");
       else updateStatus("connecting");

@@ -64,12 +64,18 @@ export type ExperienceSignal = {
 };
 
 export function hasUnrecoveredRealtimeFailure(events: readonly ExperienceSignal[]) {
-  const ordered = events
-    .filter((event) => event.event_name === "px.realtime.connection")
-    .slice()
-    .sort((a, b) => Date.parse(b.occurred_at) - Date.parse(a.occurred_at));
-  const latest = ordered[0];
-  return latest?.outcome === "failure";
+  const latestBySurface = new Map<string | null, { at: number; failed: boolean }>();
+  for (const event of events) {
+    if (event.event_name !== "px.realtime.connection" || event.metadata?.state === "event_applied") continue;
+    if (event.outcome !== "failure" && event.outcome !== "success" && event.outcome !== "recovered") continue;
+
+    const at = Date.parse(event.occurred_at);
+    if (!Number.isFinite(at)) continue;
+    const surface = typeof event.metadata?.surface === "string" ? event.metadata.surface : null;
+    const latest = latestBySurface.get(surface);
+    if (!latest || at > latest.at) latestBySurface.set(surface, { at, failed: event.outcome === "failure" });
+  }
+  return [...latestBySurface.values()].some((signal) => signal.failed);
 }
 
 export function checkoutFailureBurst(events: readonly ExperienceSignal[]) {

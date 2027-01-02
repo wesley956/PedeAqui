@@ -24,7 +24,7 @@ describe("stabilization #819 driver mutation idempotency", () => {
   });
 
   it("authorizes and scopes driver mutations before invoking privileged RPCs", () => {
-    expect(service).toContain("authorize(PERMISSIONS.DELIVERY_MANAGE)");
+    expect(service).toContain('requireWithPermission("deliveries", PERMISSIONS.DELIVERY_MANAGE)');
     expect(service).toContain("delivery_create_driver_idempotent_internal");
     expect(service).toContain("delivery_update_driver_idempotent_internal");
     expect(service).toContain('.eq("organization_id", context.organizationId)');

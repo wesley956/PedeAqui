@@ -1,4 +1,5 @@
 import { savePlatformSettingAction, setPlatformBillingEnabledAction } from "@/features/platform-governance/actions";
+import { PlatformBillingSourceService } from "@/server/billing/platform-billing-source-service";
 import { PlatformGovernanceService } from "@/server/platform/platform-governance-service";
 import styles from "../platform.module.css";
 
@@ -20,6 +21,15 @@ function billingEnabled(value: unknown) {
 
 export default async function PlatformConfiguracoesPage() {
   const data = await PlatformGovernanceService.loadSettingsAndPrivacy();
+  const billingSetting = data.settings.find((setting) => setting.key === BILLING_SOURCE_KEY);
+  const billingRequested = billingEnabled(billingSetting?.value);
+  const billingSource = billingRequested ? await PlatformBillingSourceService.configuration().catch(() => null) : null;
+  const billingStatus = !billingRequested
+    ? "Cobrança pausada"
+    : !billingSource
+      ? "Status da cobrança indisponível"
+      : billingSource.enabled ? "Cobrança ativa" : "Cobrança bloqueada pela fonte Mercado Pago";
+
   return <div className={styles.page}>
     <header className={styles.hero}><div><p className={styles.eyebrow}>SUPORTE E PLATAFORMA · CONFIGURAÇÕES</p><h1>Defaults globais do PedeAqui</h1><p>Somente regras não secretas ficam aqui. Tokens, credenciais e chaves de integração continuam exclusivamente em variáveis de ambiente/Vault.</p></div><span className={styles.roleBadge}>{data.settings.length} configuração(ões)</span></header>
     <section className={styles.section}>
@@ -27,16 +37,19 @@ export default async function PlatformConfiguracoesPage() {
       <div className={styles.featureList}>
         {data.settings.map((setting) => {
           const isBillingSource = setting.key === BILLING_SOURCE_KEY;
-          const isBillingEnabled = isBillingSource && billingEnabled(setting.value);
+          const isBillingEnabled = isBillingSource && billingRequested;
           const nextBillingState = !isBillingEnabled;
           const confirmation = nextBillingState ? "ATIVAR COBRANCA" : "PAUSAR COBRANCA";
           return <details className={styles.details} key={setting.key}>
-            <summary>{setting.key} · {isBillingSource ? (isBillingEnabled ? "Cobrança ativa" : "Fonte vinculada · cobrança pausada") : displayValue(setting.value)}</summary>
+            <summary>{setting.key} · {isBillingSource ? billingStatus : displayValue(setting.value)}</summary>
             <div className={styles.detailsBody}>
               <p className={styles.advancedNote}>{setting.description}</p>
               {isBillingSource ? (
                 <>
                   <p className={styles.advancedNote}>A fonte Mercado Pago é protegida: IDs e vínculo OAuth não podem ser reescritos por este formulário. O interruptor só libera novas mensalidades após validar a conexão e o segredo do job de produção.</p>
+                  {isBillingEnabled && billingSource && !billingSource.enabled ? (
+                    <p role="status" className={styles.advancedNote}>A cobrança está habilitada nas configurações, mas a conexão Mercado Pago vinculada não está apta a emitir novas mensalidades.</p>
+                  ) : null}
                   <form action={setPlatformBillingEnabledAction} className={styles.formGrid}>
                     <input type="hidden" name="enabled" value={nextBillingState ? "true" : "false"} />
                     <input className={styles.field} name="confirmation" placeholder={`Digite ${confirmation}`} autoComplete="off" required />

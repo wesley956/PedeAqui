@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
 import { AuditService } from "@/server/audit/audit-service";
+import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
 
 function requireStore(storeId: string | null) {
   if (!storeId) throw new Error("Uma unidade ativa é necessária");
@@ -14,6 +15,12 @@ export class DriverHistoryPolicyService {
   static async get() {
     const context = await authorize(PERMISSIONS.DELIVERY_VIEW);
     const storeId = requireStore(context.storeId);
+    try {
+      await ModuleAccessService.require("driver", context);
+    } catch (error) {
+      if (error instanceof ModuleUnavailableError) return null;
+      throw error;
+    }
     const admin = createAdminClient();
     const { data, error } = await admin.from("store_delivery_settings")
       .select("driver_history_visible")
@@ -25,7 +32,7 @@ export class DriverHistoryPolicyService {
   }
 
   static async set(visible: boolean) {
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_MANAGE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
 

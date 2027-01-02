@@ -1,4 +1,5 @@
 import "server-only";
+import { allowPublicItemNotes } from "@/server/menu/item-notes-policy";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createCartToken, hashCartToken } from "@/server/cart/cart-token";
@@ -96,22 +97,25 @@ export class CartService {
     const token = existingToken || createCartToken();
     const tokenHash = hashCartToken(token);
     const expiresAt = new Date(Date.now() + CART_TTL_MS).toISOString();
-    const commonArgs = { p_organization_id: store.organization_id, p_store_id: store.id, p_token_hash: tokenHash, p_expires_at: expiresAt, p_product_id: product.id, p_product_name: product.name, p_product_image_url: product.imageUrl, p_unit_base_price_cents: priced.baseUnitPriceCents, p_quantity: values.quantity, p_note: values.note ?? "", p_modifiers: priced.modifiers };
+    const commonArgs = { p_organization_id: store.organization_id, p_store_id: store.id, p_token_hash: tokenHash, p_expires_at: expiresAt, p_product_id: product.id, p_product_name: product.name, p_product_image_url: product.imageUrl, p_unit_base_price_cents: priced.baseUnitPriceCents, p_quantity: values.quantity, p_note: await allowPublicItemNotes(store.id) ? values.note ?? "" : "", p_modifiers: priced.modifiers };
     const { data, error } = values.gasSaleMode ? await admin.rpc("cart_add_gas_item_internal", { ...commonArgs, p_sale_mode: values.gasSaleMode }) : await admin.rpc("cart_add_item_internal", commonArgs);
     if (error) throw error;
     return { token, store, data };
   }
 
   private static async fetchCart(admin: AdminClient, store: StoreRef, tokenHash: string) {
-    const { data: cart, error } = await admin.from("carts").select("id, customer_id, subtotal_cents, discount_cents, delivery_fee_cents, total_cents, expires_at, updated_at, coupon_id, coupon_code_snapshot, coupon_discount_cents, cashback_redeem_requested_cents, cashback_discount_cents, loyalty_redeem_requested_points, loyalty_discount_cents").eq("organization_id", store.organization_id).eq("store_id", store.id).eq("token_hash", tokenHash).eq("status", "active").gt("expires_at", new Date().toISOString()).maybeSingle();
+    // Repricing writes between two reads in the same server render. An explicit
+    // signal opts these GET requests out of Next's per-render deduplication.
+    const signal = new AbortController().signal;
+    const { data: cart, error } = await admin.from("carts").select("id, customer_id, subtotal_cents, discount_cents, delivery_fee_cents, total_cents, expires_at, updated_at, coupon_id, coupon_code_snapshot, coupon_discount_cents, cashback_redeem_requested_cents, cashback_discount_cents, loyalty_redeem_requested_points, loyalty_discount_cents").eq("organization_id", store.organization_id).eq("store_id", store.id).eq("token_hash", tokenHash).eq("status", "active").gt("expires_at", new Date().toISOString()).abortSignal(signal).maybeSingle();
     if (error) throw error;
     if (!cart) return null;
-    const { data: items, error: itemsError } = await admin.from("cart_items").select("id, product_id, product_name_snapshot, product_image_url_snapshot, quantity, note, unit_base_price_cents, unit_modifiers_price_cents, unit_segment_price_cents, unit_total_price_cents, line_total_cents, validation_status, price_changed_at, created_at").eq("cart_id", cart.id).order("created_at");
+    const { data: items, error: itemsError } = await admin.from("cart_items").select("id, product_id, product_name_snapshot, product_image_url_snapshot, quantity, note, unit_base_price_cents, unit_modifiers_price_cents, unit_segment_price_cents, unit_total_price_cents, line_total_cents, validation_status, price_changed_at, created_at").eq("cart_id", cart.id).order("created_at").abortSignal(signal);
     if (itemsError) throw itemsError;
     const itemIds = (items ?? []).map((item) => item.id);
     const [modifiersResult, gasResult] = itemIds.length > 0 ? await Promise.all([
-      admin.from("cart_item_modifiers").select("cart_item_id, modifier_group_id, modifier_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents, quantity").in("cart_item_id", itemIds).order("created_at"),
-      admin.from("cart_item_gas_options").select("cart_item_id, sale_mode, container_code_snapshot, container_name_snapshot, unit_container_price_cents").in("cart_item_id", itemIds),
+      admin.from("cart_item_modifiers").select("cart_item_id, modifier_group_id, modifier_id, group_name_snapshot, modifier_name_snapshot, unit_price_cents, quantity").in("cart_item_id", itemIds).order("created_at").abortSignal(signal),
+      admin.from("cart_item_gas_options").select("cart_item_id, sale_mode, container_code_snapshot, container_name_snapshot, unit_container_price_cents").in("cart_item_id", itemIds).abortSignal(signal),
     ]) : [{ data: [], error: null }, { data: [], error: null }];
     if (modifiersResult.error) throw modifiersResult.error;
     if (gasResult.error) throw gasResult.error;
