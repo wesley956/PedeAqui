@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { deliveryBoardStage } from "@/features/delivery/board-stage";
 import { DeliveryBoard } from "@/features/delivery/delivery-board";
 import { DeliveryRealtime } from "@/features/delivery/delivery-realtime";
 import { DeliverySla } from "@/features/delivery/delivery-sla";
@@ -39,14 +40,17 @@ export default async function DeliveryOperationsPage() {
     external_delivery: externalDeliveryByOrder[order.id] ?? null,
   }));
   const externallyManagedOpen = boardDeliveries.filter((order) => Boolean(order.external_delivery)).length;
+  const stages = open.map(deliveryBoardStage);
 
   return <section className={styles.page}>
     <PageHeader title="Entregas" description="Veja o que está aguardando, quem está levando cada pedido e o que precisa de atenção." status={<DeliveryRealtime storeId={data.context.storeId} showStatus />} actions={<><Link href="/configuracoes/entrega" className={styles.secondaryLink}>Configurar entrega</Link>{data.canManageDrivers ? <Link href="/configuracoes/entregadores" className={styles.secondaryLink}>Gerenciar entregadores</Link> : null}</>} />
 
     <div className={styles.metrics} aria-label="Resumo das entregas">
       <Metric label="Abertas" value={open.length} />
-      <Metric label="Aguardando" value={open.filter((item) => ["pending", "awaiting_assignment"].includes(item.fulfillment_status)).length} />
-      <Metric label="Em rota" value={open.filter((item) => item.fulfillment_status === "out_for_delivery").length} />
+      <Metric label="Aguardando expedição" value={stages.filter((stage) => stage === "waiting").length} />
+      <Metric label="Aguardando saída" value={stages.filter((stage) => stage === "assigned" || stage === "picked_up").length} />
+      <Metric label="Em rota" value={stages.filter((stage) => stage === "route").length} />
+      <Metric label="Em preparação" value={stages.filter((stage) => stage === "preparing").length} />
       <Metric label="Entrega por parceiros" value={externallyManagedOpen} />
       <Metric label="Entregadores em serviço" value={data.drivers.filter((driver) => driver.active && driver.on_duty).length} />
     </div>

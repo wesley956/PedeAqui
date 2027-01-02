@@ -35,8 +35,8 @@ const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "
 function money(cents: number) { return currency.format(cents / 100); }
 
 function modifierLabels(product: PosProduct, ids: readonly string[]) {
-  const selected = new Set(ids); const labels: string[] = [];
-  for (const group of product.modifierGroups) for (const modifier of group.modifiers) if (selected.has(modifier.id)) labels.push(modifier.name);
+  const labels: string[] = [];
+  for (const group of product.modifierGroups) for (const modifier of group.modifiers) { const count = ids.filter((id) => id === modifier.id).length; if (count) labels.push(count > 1 ? `${count}x ${modifier.name}` : modifier.name); }
   return labels;
 }
 
@@ -58,13 +58,17 @@ function ProductConfigurator({ state, product, onChange, onCancel, onAdd }: { st
     return () => dialog.close();
   }, []);
   const unitPrice = projectedUnitPriceCents(product, state.modifierIds);
-  function toggleModifier(groupId: string, modifierId: string) {
-    const selected = new Set(state.modifierIds);
-    if (selected.has(modifierId)) { selected.delete(modifierId); onChange({ ...state, modifierIds: [...selected], error: null }); return; }
+  function changeModifier(groupId: string, modifierId: string, delta: number) {
     const group = product.modifierGroups.find((item) => item.id === groupId); if (!group) return;
-    let selectedInGroup = 0; for (const modifier of group.modifiers) if (selected.has(modifier.id)) selectedInGroup += 1;
-    if (selectedInGroup >= group.maxSelection) { onChange({ ...state, error: `${group.name}: máximo de ${group.maxSelection} seleção(ões).` }); return; }
-    selected.add(modifierId); onChange({ ...state, modifierIds: [...selected], error: null });
+    const selected = [...state.modifierIds];
+    if (delta < 0) { const index = selected.indexOf(modifierId); if (index >= 0) selected.splice(index, 1); }
+    else {
+      if (group.selectionMode !== "quantity_per_option" && selected.includes(modifierId)) return;
+      const groupIds = new Set(group.modifiers.map((modifier) => modifier.id));
+      if (selected.filter((id) => groupIds.has(id)).length >= group.maxSelection || selected.length >= 40) return;
+      selected.push(modifierId);
+    }
+    onChange({ ...state, modifierIds: selected, error: null });
   }
   return (
       <dialog ref={dialogRef} className={styles.dialog} aria-labelledby="pdv-config-title" onCancel={(event) => { event.preventDefault(); onCancel(); }} onMouseDown={(event) => {
@@ -75,7 +79,12 @@ function ProductConfigurator({ state, product, onChange, onCancel, onAdd }: { st
         <div className={styles.rowBetween}><div><div className={styles.mutedSmall}>CONFIGURAR ITEM</div><h2 id="pdv-config-title" style={{ margin: "3px 0 0" }}>{product.name}</h2></div><strong className={styles.productPrice}>{money(unitPrice)}</strong></div>
         {product.modifierGroups.map((group) => <div key={group.id} className={styles.group}>
           <div className={styles.rowBetween}><strong>{group.name}</strong><span className={styles.mutedSmall}>{group.minSelection === group.maxSelection ? `${group.minSelection} seleção(ões)` : `${group.minSelection}–${group.maxSelection} seleções`}{group.required ? " · obrigatório" : ""}</span></div>
-          {group.modifiers.map((modifier) => { const checked = state.modifierIds.includes(modifier.id); return <label key={modifier.id} className={styles.modifierOption}><span className={styles.modifierLabel}><input type="checkbox" checked={checked} onChange={() => toggleModifier(group.id, modifier.id)} /><span>{modifier.name}</span></span><strong>{modifier.priceCents > 0 ? `+ ${money(modifier.priceCents)}` : "Incluso"}</strong></label>; })}
+          {group.modifiers.map((modifier) => {
+            const count = state.modifierIds.filter((id) => id === modifier.id).length;
+            const groupCount = state.modifierIds.filter((id) => group.modifiers.some((option) => option.id === id)).length;
+            if (group.selectionMode !== "quantity_per_option") return <label key={modifier.id} className={styles.modifierOption}><span className={styles.modifierLabel}><input type="checkbox" checked={count > 0} disabled={count === 0 && (groupCount >= group.maxSelection || state.modifierIds.length >= 40)} onChange={() => changeModifier(group.id, modifier.id, count ? -1 : 1)} /><span>{modifier.name}</span></span><strong>{modifier.priceCents > 0 ? `+ ${money(modifier.priceCents)}` : "Incluso"}</strong></label>;
+            return <div key={modifier.id} className={styles.modifierOption}><span className={styles.modifierLabel}>{modifier.name}</span><strong>{modifier.priceCents > 0 ? `+ ${money(modifier.priceCents)}` : "Incluso"}</strong><div className={styles.qtyRow}><button type="button" className={styles.smallButton} aria-label={`Remover ${modifier.name}`} disabled={count === 0} onClick={() => changeModifier(group.id, modifier.id, -1)}>−</button><strong>{count}</strong><button type="button" className={styles.smallButton} aria-label={`Adicionar ${modifier.name}`} disabled={groupCount >= group.maxSelection || state.modifierIds.length >= 40} onClick={() => changeModifier(group.id, modifier.id, 1)}>+</button></div></div>;
+          })}
         </div>)}
         <label style={{ display: "grid", gap: 5 }}><strong style={{ fontSize: "var(--font-size-support)" }}>Observação</strong><textarea className={styles.field} value={state.note} maxLength={500} rows={3} placeholder="Ex.: sem cebola" onChange={(event) => onChange({ ...state, note: event.target.value, error: null })} /></label>
         <div className={styles.rowBetween}><strong>Quantidade</strong><div className={styles.qtyRow}><button type="button" className={styles.smallButton} onClick={() => onChange({ ...state, quantity: Math.max(1, state.quantity - 1) })}>−</button><strong>{state.quantity}</strong><button type="button" className={styles.smallButton} onClick={() => onChange({ ...state, quantity: Math.min(999, state.quantity + 1) })}>+</button></div></div>

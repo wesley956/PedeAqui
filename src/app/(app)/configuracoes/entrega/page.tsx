@@ -62,20 +62,20 @@ export default async function DeliverySettingsPage() {
         <div><Button type="submit">Salvar entrega</Button></div>
       </form>
 
-      <details className={styles.details}>
+      {driverHistoryVisible !== null && <details className={styles.details}>
         <summary>Portal do entregador</summary>
-      <form action={saveDriverHistoryVisibilityAction} className={styles.form} aria-label="Histórico do entregador">
-        <div>
-          <h2 style={{ margin: 0 }}>Portal do entregador</h2>
-          <p className="muted" style={{ marginBottom: 0 }}>A loja decide se entregadores podem consultar pedidos que já concluíram. Quando desativado, somente entregas ativas aparecem no portal.</p>
-        </div>
-        <label style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
-          <input type="checkbox" name="driverHistoryVisible" defaultChecked={driverHistoryVisible} style={{ marginTop: 3 }} />
-          <span><strong>Mostrar histórico de entregas concluídas ao entregador</strong><br /><span className={styles.meta}>O histórico continua disponível para o restaurante mesmo quando esta opção estiver desligada.</span></span>
-        </label>
-        <div><Button type="submit">Salvar acesso do entregador</Button></div>
-      </form>
-      </details>
+        <form action={saveDriverHistoryVisibilityAction} className={styles.form} aria-label="Histórico do entregador">
+          <div>
+            <h2 style={{ margin: 0 }}>Portal do entregador</h2>
+            <p className="muted" style={{ marginBottom: 0 }}>A loja decide se entregadores podem consultar pedidos que já concluíram. Quando desativado, somente entregas ativas aparecem no portal.</p>
+          </div>
+          <label style={{ display: "flex", gap: 10, alignItems: "flex-start" }}>
+            <input type="checkbox" name="driverHistoryVisible" defaultChecked={driverHistoryVisible} style={{ marginTop: 3 }} />
+            <span><strong>Mostrar histórico de entregas concluídas ao entregador</strong><br /><span className={styles.meta}>O histórico continua disponível para o restaurante mesmo quando esta opção estiver desligada.</span></span>
+          </label>
+          <div><Button type="submit">Salvar acesso do entregador</Button></div>
+        </form>
+      </details>}
 
       <div>
         <details className={styles.details} open={neighborhoods.length === 0}>

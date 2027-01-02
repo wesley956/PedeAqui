@@ -15,7 +15,9 @@ import {
   type ModulePreset,
 } from "@/modules/module-catalog";
 import { resolveAllModuleAvailability, type ModuleAvailability } from "@/modules/module-access";
+import { authorize, authorizeOrganization } from "@/server/access/authorize";
 import { getAccessContext, type AccessContext } from "@/server/access/context";
+import type { PermissionKey } from "@/server/access/permissions";
 import { PermissionSnapshotService } from "@/server/access/permission-snapshot-service";
 
 export type StoreModuleSnapshot = {
@@ -42,7 +44,7 @@ function entitlementFeatureKey(moduleKey: ModuleKey) {
   return MODULE_CATALOG[moduleKey].entitlementFeatureKey ?? `module.${moduleKey}`;
 }
 
-async function entitlementMap(organizationId: string) {
+const entitlementMap = cache(async (organizationId: string) => {
   const result = new Map<ModuleKey, boolean>();
   const admin = createAdminClient();
 
@@ -80,7 +82,7 @@ async function entitlementMap(organizationId: string) {
   }));
 
   return result;
-}
+});
 
 const loadStoreModuleRows = cache(async (organizationId: string, storeId: string) => {
   const supabase = await createClient();
@@ -167,5 +169,18 @@ export class ModuleAccessService {
     const result = await this.inspect(moduleKey, existingContext);
     if (!result.module.available) throw new ModuleUnavailableError(moduleKey, result.module.reason);
     return result.snapshot;
+  }
+
+  static async requireWithPermission(moduleKey: ModuleKey, permission: PermissionKey) {
+    const context = await authorize(permission);
+    await this.require(moduleKey, context);
+    return context;
+  }
+
+  static async requireWithOrganizationPermission(moduleKey: ModuleKey, permission: PermissionKey) {
+    const storeContext = await getAccessContext();
+    const organizationContext = await authorizeOrganization(permission, storeContext);
+    await this.require(moduleKey, storeContext);
+    return organizationContext;
   }
 }

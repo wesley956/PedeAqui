@@ -3,7 +3,7 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorizeOrganization } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS } from "@/server/access/permissions";
 import { AuditService } from "@/server/audit/audit-service";
 import { EventService } from "@/server/events/event-service";
@@ -26,7 +26,7 @@ export type CreatedInvitation = {
 export class InvitationService {
   static async create(input: CreateInvitationInput): Promise<CreatedInvitation> {
     const parsed = inviteSchema.parse(input);
-    const context = await authorizeOrganization(PERMISSIONS.TEAM_MANAGE);
+    const context = await ModuleAccessService.requireWithOrganizationPermission("team", PERMISSIONS.TEAM_MANAGE);
     const admin = createAdminClient();
 
     const { data: role, error: roleError } = await admin

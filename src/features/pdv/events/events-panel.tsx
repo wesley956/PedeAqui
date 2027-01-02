@@ -4,12 +4,13 @@ import { Dialog } from "@/components/ui/feedback";
 import { PosShell } from "@/features/pdv/pos-shell";
 import { localDateTimeInputValue } from "@/server/checkout/scheduling";
 import type { EventCreateInput } from "@/server/pdv/events/schemas";
-import { createPdvEventAction, loadPdvEventsAction, reportPdvEventAction, restockPdvEventAction, transitionPdvEventAction } from "@/features/pdv/events/actions";
+import { reportPdvEventAction, restockPdvEventAction, transitionPdvEventAction } from "@/features/pdv/events/actions";
+import { createPdvEvent, loadPdvEvents } from "@/features/pdv/events/event-requests";
 import styles from "@/features/pdv/pdv.module.css";
 const money = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(cents / 100);
 const statusLabels = { draft: "Rascunho", active: "Ativo", closed: "Encerrado", canceled: "Cancelado" };
 export function EventsPanel(props: ComponentProps<typeof PosShell>) {
-  const [data, setData] = useState<Awaited<ReturnType<typeof loadPdvEventsAction>>["data"]>(null);
+  const [data, setData] = useState<Awaited<ReturnType<typeof loadPdvEvents>>["data"]>(null);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
@@ -23,7 +24,7 @@ export function EventsPanel(props: ComponentProps<typeof PosShell>) {
   // Keep the exact key for a retry after a transport failure. Change it only with the payload.
   const request = useRef<{ fingerprint: string; key: string } | null>(null);
   const reload = useCallback(async () => {
-    try { const result = await loadPdvEventsAction(); if (result.ok) { setData(result.data); setError(null); } else setError(result.error); }
+    try { const result = await loadPdvEvents(); if (result.ok) { setData(result.data); setError(null); } else setError(result.error); }
     catch { setError("Não foi possível atualizar os eventos. Confira a conexão."); }
   }, []);
   useEffect(() => { const initial = window.setTimeout(() => { void reload(); }, 0); const clock = window.setInterval(() => setNow(Date.now()), 30_000); return () => { window.clearTimeout(initial); window.clearInterval(clock); }; }, [reload]);
@@ -54,7 +55,7 @@ export function EventsPanel(props: ComponentProps<typeof PosShell>) {
   async function create(event: FormEvent) {
     event.preventDefault(); if (!draft) return;
     if (!draft.items.length) { setError("Selecione pelo menos um produto e sua quantidade."); return; }
-    await mutate(JSON.stringify(["create", draft]), async key => { const result = await createPdvEventAction(draft, key); if (result.ok) setSelectedId(result.id); return result; });
+    await mutate(JSON.stringify(["create", draft]), async key => { const result = await createPdvEvent(draft, key); if (result.ok) setSelectedId(result.id); return result; });
   }
   function date(value: string) { return new Intl.DateTimeFormat("pt-BR", { timeZone: data?.timeZone || "America/Sao_Paulo", dateStyle: "short", timeStyle: "short" }).format(new Date(value)); }
   const canSell = selected?.status === "active" && Date.parse(selected.startsAt) <= now && Date.parse(selected.endsAt) > now;

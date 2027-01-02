@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import type { HumanAttentionAlertData } from "@/server/conversations/human-attention-alert-service";
 import styles from "./human-attention-alert.module.css";
 
@@ -59,15 +59,15 @@ export function HumanAttentionAlert({ storeId, alert }: { storeId: string; alert
 
     const channel = supabase
       .channel(`human-attention:${scope.storeId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: scope.filter }, refresh)
-      .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          reconnecting = true;
-        } else if (status === "SUBSCRIBED" && reconnecting) {
-          reconnecting = false;
-          refresh();
-        }
-      });
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: scope.filter }, refresh);
+    subscribeRealtimeChannel(channel, (status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        reconnecting = true;
+      } else if (status === "SUBSCRIBED" && reconnecting) {
+        reconnecting = false;
+        refresh();
+      }
+    });
 
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();
@@ -92,17 +92,17 @@ export function HumanAttentionAlert({ storeId, alert }: { storeId: string; alert
   const params = new URLSearchParams({ status: "waiting_agent" });
   if (current.firstConversationId) params.set("conversation", current.firstConversationId);
   const label = current.count === 1
-    ? "1 cliente está aguardando atendimento humano"
-    : `${current.count} clientes estão aguardando atendimento humano`;
+    ? "1 solicitação de atendimento pendente"
+    : `${current.count} solicitações de atendimento pendentes`;
 
   return (
     <div className={styles.banner} role="alert" aria-live="assertive">
       <span className={styles.pulse} aria-hidden />
       <div className={styles.copy}>
         <strong>{label}</strong>
-        <span>O automático está pausado nessas conversas até alguém assumir.</span>
+        <span>Clientes que pediram falar com a equipe e ainda não receberam resposta.</span>
       </div>
-      <Link className={styles.action} href={`/conversas?${params.toString()}`}>Atender agora</Link>
+      <Link className={styles.action} href={`/conversas?${params.toString()}`}>Ver solicitações</Link>
     </div>
   );
 }

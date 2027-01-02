@@ -3,8 +3,8 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { AuditService } from "@/server/audit/audit-service";
 import { normalizeDriverPhone } from "@/server/delivery/driver-pin-auth-service";
 
@@ -26,7 +26,7 @@ export type DriverMobileAccessInvitation = {
 export class DriverMobileAccessService {
   static async createInvitation(input: z.input<typeof inputSchema>): Promise<DriverMobileAccessInvitation> {
     const values = inputSchema.parse(input);
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_MANAGE);
     if (!context.storeId) throw new Error("Uma unidade ativa é necessária");
     const admin = createAdminClient();
 

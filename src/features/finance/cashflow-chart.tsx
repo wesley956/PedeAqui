@@ -1,59 +1,103 @@
 import styles from "./cashflow-chart.module.css";
 
-type Day = { day: string; net_cents: number | string };
+export type CashflowDay = {
+  day: string;
+  net_cents: number | string;
+  inflow_cents?: number | string | null;
+  outflow_cents?: number | string | null;
+};
 
-const brl = (cents: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 }).format(cents / 100);
-const shortDate = (value: string) => { const [, m, d] = value.slice(0, 10).split("-"); return d && m ? `${d}/${m}` : value; };
+const currency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+const axisCurrency = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL", maximumFractionDigits: 0 });
 
-/**
- * Saldo realizado por dia (entradas − saídas) no período do Financeiro.
- * Barras para cima em verde (dia positivo) e para baixo em vermelho (dia negativo),
- * medidas a partir do zero. Desenhado no servidor, sem biblioteca.
- */
-export function CashflowChart({ daily }: { daily: readonly Day[] }) {
-  const rows = daily.map((row) => ({ day: row.day, net: Number(row.net_cents ?? 0) })).filter((row) => Number.isFinite(row.net));
+function dateLabel(value: string, full = false) {
+  const [year, month, day] = value.slice(0, 10).split("-");
+  return day && month ? `${day}/${month}${full ? `/${year}` : ""}` : value;
+}
+
+function optionalCents(value: number | string | null | undefined) {
+  if (value == null) return null;
+  const cents = Number(value);
+  return Number.isFinite(cents) && cents >= 0 ? cents : null;
+}
+
+export function CashflowChart({ daily }: { daily: readonly CashflowDay[] }) {
+  const rows = daily.map(row => ({
+    day: row.day,
+    net: Number(row.net_cents),
+    inflow: optionalCents(row.inflow_cents),
+    outflow: optionalCents(row.outflow_cents),
+  })).filter(row => Number.isFinite(row.net));
+
   if (rows.length === 0) {
     return <p className={styles.empty}>Sem entradas ou saídas realizadas no período.</p>;
   }
 
-  const width = 720, height = 220, left = 64, right = 12, y0 = 16, bottom = 28;
-  const plotW = width - left - right, plotH = height - y0 - bottom;
-  const max = Math.max(0, ...rows.map((row) => row.net));
-  const min = Math.min(0, ...rows.map((row) => row.net));
+  const hasBreakdown = rows.every(row => row.inflow !== null && row.outflow !== null);
+  const width = 720;
+  const height = 220;
+  const left = 96;
+  const right = 12;
+  const top = 16;
+  const bottom = 28;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const max = Math.max(0, ...rows.map(row => hasBreakdown ? (row.inflow ?? 0) : row.net));
+  const min = Math.min(0, ...rows.map(row => hasBreakdown ? -(row.outflow ?? 0) : row.net));
   const span = max - min || 1;
-  const y = (value: number) => y0 + ((max - value) / span) * plotH;
+  const y = (cents: number) => top + ((max - cents) / span) * plotHeight;
   const zero = y(0);
-  const band = plotW / rows.length;
-  const barW = Math.max(2, Math.min(28, band * 0.7));
-  const positiveDays = rows.filter((row) => row.net > 0).length;
-  const negativeDays = rows.filter((row) => row.net < 0).length;
-  const labelDays = rows.length <= 3 ? rows.map((_, index) => index) : [0, Math.floor((rows.length - 1) / 2), rows.length - 1];
+  const band = plotWidth / rows.length;
+  const barWidth = Math.min(28, band * 0.72);
+  const labelDays = new Set(rows.length <= 3 ? rows.map((_, index) => index) : [0, Math.floor((rows.length - 1) / 2), rows.length - 1]);
 
   return (
     <figure className={styles.figure}>
-      <svg viewBox={`0 0 ${width} ${height}`} role="img" aria-label={`Saldo realizado por dia: ${positiveDays} dia(s) positivos e ${negativeDays} negativos no período`} className={styles.svg}>
+      <svg viewBox={`0 0 ${width} ${height}`} role="img" className={styles.svg} aria-label={hasBreakdown ? "Entradas acima da linha zero e saídas abaixo, por dia" : "Saldo realizado por dia"}>
         <g className={styles.grid}>
-          {max > 0 ? <><line x1={left} x2={width - right} y1={y(max)} y2={y(max)} /><text x={left - 8} y={y(max) + 4} textAnchor="end">{brl(max)}</text></> : null}
-          {min < 0 ? <><line x1={left} x2={width - right} y1={y(min)} y2={y(min)} /><text x={left - 8} y={y(min) + 4} textAnchor="end">{brl(min)}</text></> : null}
+          {max > 0 ? <><line x1={left} x2={width - right} y1={y(max)} y2={y(max)} /><text x={left - 8} y={y(max) + 4} textAnchor="end">{axisCurrency.format(max / 100)}</text></> : null}
+          {min < 0 ? <><line x1={left} x2={width - right} y1={y(min)} y2={y(min)} /><text x={left - 8} y={y(min) + 4} textAnchor="end">{axisCurrency.format(min / 100)}</text></> : null}
         </g>
-        <g>
-          {rows.map((row, index) => {
-            const x = left + index * band + (band - barW) / 2;
-            const top = row.net >= 0 ? y(row.net) : zero;
-            const h = Math.max(1, Math.abs(y(row.net) - zero));
-            return <rect key={row.day} x={x} y={top} width={barW} height={h} rx={2} className={row.net >= 0 ? styles.positive : styles.negative}><title>{`${shortDate(row.day)}: ${brl(row.net)}`}</title></rect>;
-          })}
-        </g>
+        {rows.map((row, index) => {
+          const x = left + index * band + (band - barWidth) / 2;
+          const above = hasBreakdown ? (row.inflow ?? 0) : Math.max(0, row.net);
+          const below = hasBreakdown ? (row.outflow ?? 0) : Math.max(0, -row.net);
+          const tooltip = hasBreakdown
+            ? `${dateLabel(row.day, true)} · Entradas ${currency.format(above / 100)} · Saídas ${currency.format(below / 100)}`
+            : `${dateLabel(row.day, true)} · Saldo ${currency.format(row.net / 100)}`;
+
+          return <g key={row.day}>
+            <title>{tooltip}</title>
+            {above > 0 ? <rect x={x} y={y(above)} width={barWidth} height={zero - y(above)} className={styles.positive} /> : null}
+            {below > 0 ? <rect x={x} y={zero} width={barWidth} height={y(-below) - zero} className={styles.negative} /> : null}
+            {labelDays.has(index) ? <text x={x + barWidth / 2} y={height - 8} textAnchor="middle" className={styles.axisText}>{dateLabel(row.day)}</text> : null}
+          </g>;
+        })}
         <line x1={left} x2={width - right} y1={zero} y2={zero} className={styles.zero} />
         <text x={left - 8} y={zero + 4} textAnchor="end" className={styles.axisText}>R$ 0</text>
-        <g className={styles.axisText}>
-          {rows.map((row, index) => labelDays.includes(index) ? <text key={row.day} x={left + index * band + band / 2} y={height - 8} textAnchor="middle">{shortDate(row.day)}</text> : null)}
-        </g>
       </svg>
       <figcaption className={styles.caption}>
-        <span><i className={styles.swatchPositive} /> dia com mais entradas</span>
-        <span><i className={styles.swatchNegative} /> dia com mais saídas</span>
+        <span><i className={styles.swatchPositive} />{hasBreakdown ? "Entradas" : "Saldo positivo"}</span>
+        <span><i className={styles.swatchNegative} />{hasBreakdown ? "Saídas" : "Saldo negativo"}</span>
       </figcaption>
+      <details className={styles.dailyDetails}>
+        <summary>Ver valores por dia</summary>
+        <table className={styles.dailyTable}>
+          <caption>Valores realizados por dia</caption>
+          <thead>
+            <tr><th scope="col">Dia</th>{hasBreakdown ? <><th scope="col">Entradas</th><th scope="col">Saídas</th></> : null}<th scope="col">Saldo</th></tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.day}>
+                <th scope="row">{dateLabel(row.day, true)}</th>
+                {hasBreakdown ? <><td>{currency.format((row.inflow ?? 0) / 100)}</td><td>{currency.format((row.outflow ?? 0) / 100)}</td></> : null}
+                <td>{currency.format(row.net / 100)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </details>
     </figure>
   );
 }

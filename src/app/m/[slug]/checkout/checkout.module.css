@@ -35,7 +35,7 @@
 .stepper button:disabled{color:var(--text-secondary);cursor:not-allowed}
 .stepper button:focus-visible{outline:3px solid var(--focus-ring);outline-offset:1px}
 .stepper output{min-width:22px;text-align:center;font-weight:var(--font-weight-bold);font-variant-numeric:tabular-nums}
-.textLink{display:inline-block;padding:4px 0;border:0;background:none;color:var(--brand-primary);font:inherit;font-size:var(--font-size-sm);font-weight:var(--font-weight-semibold);text-decoration:none;cursor:pointer}
+.textLink{display:inline-block;padding:4px 0;border:0;background:none;color:var(--text-primary);font:inherit;font-size:var(--font-size-sm);font-weight:var(--font-weight-semibold);text-decoration:underline;text-underline-offset:2px;cursor:pointer}
 .lines+.textLink,.progress+.textLink{margin-top:8px}
 .textLink:focus-visible{outline:3px solid var(--focus-ring);outline-offset:2px;border-radius:var(--radius-sm)}
 .progress{margin:14px 0 0;padding:12px;border-radius:var(--radius-lg);background:var(--surface-2);font-size:var(--font-size-sm)}

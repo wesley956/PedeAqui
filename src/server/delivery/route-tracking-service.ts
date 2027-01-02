@@ -2,8 +2,9 @@ import "server-only";
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService, ModuleUnavailableError } from "@/server/modules/module-access-service";
 
 const uuid = z.string().uuid();
 const heartbeatSchema = z.object({
@@ -28,7 +29,7 @@ function distanceMeters(a: { latitude: number; longitude: number }, b: { latitud
 
 export class RouteTrackingService {
   static async startForDelivery(deliveryId: string) {
-    const context = await authorize(PERMISSIONS.DELIVERY_UPDATE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_UPDATE);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("driver_route_start_internal", { p_delivery_id: uuid.parse(deliveryId), p_actor_user_id: context.userId });
     if (error) throw error;
@@ -37,7 +38,7 @@ export class RouteTrackingService {
 
   static async heartbeat(raw: z.input<typeof heartbeatSchema>) {
     const input = heartbeatSchema.parse(raw);
-    const context = await authorize(PERMISSIONS.DELIVERY_TRACKING_UPDATE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_TRACKING_UPDATE);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("driver_route_heartbeat_internal", {
       p_route_session_id: input.routeSessionId,
@@ -54,7 +55,7 @@ export class RouteTrackingService {
   }
 
   static async loadForDriver() {
-    const context = await authorize(PERMISSIONS.DELIVERY_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_VIEW);
     if (!context.storeId) throw new Error("Uma unidade ativa é necessária.");
     const admin = createAdminClient();
     const { data: driver, error: driverError } = await admin.from("drivers").select("id").eq("organization_id", context.organizationId).eq("store_id", context.storeId).eq("user_id", context.userId).eq("active", true).is("deleted_at", null).maybeSingle();
@@ -71,9 +72,9 @@ export class RouteTrackingService {
 
   static async loadOwnerPanel() {
     let context;
-    try { context = await authorize(PERMISSIONS.DELIVERY_TRACKING_VIEW); }
+    try { context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_TRACKING_VIEW); }
     catch (error) {
-      if (error instanceof AuthorizationError) return { enabled: false, stationaryMinutes: 15, routes: [] };
+      if (error instanceof AuthorizationError || error instanceof ModuleUnavailableError) return { enabled: false, stationaryMinutes: 15, routes: [] };
       throw error;
     }
     if (!context.storeId) throw new Error("Uma unidade ativa é necessária.");

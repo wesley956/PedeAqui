@@ -12,6 +12,7 @@ export type ResourceItem = {
   enabled: boolean;
   core: boolean;
   canActivate: boolean;
+  canRequest: boolean;
   availabilityLabel: string | null;
   dependencies: string[];
   monthlyPriceCents: number | null;
@@ -34,16 +35,18 @@ export function ResourcesClient({ resources, focusKey = null }: { resources: rea
   useEffect(() => {
     if (!focusKey) return;
     const element = document.getElementById(`resource-${focusKey}`);
-    if (element) requestAnimationFrame(() => element.scrollIntoView({ behavior: "smooth", block: "center" }));
+    if (!element) return;
+    element.focus({ preventScroll: true });
+    element.scrollIntoView({ block: "center" });
   }, [focusKey]);
 
   return <>
     <div className={styles.controls}>
-      <label className={styles.search}><span aria-hidden>⌕</span><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Procurar recurso..." /></label>
-      <div className={styles.filters} aria-label="Filtrar recursos">
-        <button type="button" data-active={filter === "all" || undefined} onClick={() => setFilter("all")}>Todos</button>
-        <button type="button" data-active={filter === "active" || undefined} onClick={() => setFilter("active")}>Ativos</button>
-        <button type="button" data-active={filter === "inactive" || undefined} onClick={() => setFilter("inactive")}>Inativos</button>
+      <label className={styles.search}><span aria-hidden>⌕</span><input type="search" aria-label="Buscar recurso" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar recurso" /></label>
+      <div className={styles.filters} role="group" aria-label="Filtrar recursos">
+        <button type="button" aria-pressed={filter === "all"} data-active={filter === "all" || undefined} onClick={() => setFilter("all")}>Todos</button>
+        <button type="button" aria-pressed={filter === "active"} data-active={filter === "active" || undefined} onClick={() => setFilter("active")}>Ativos</button>
+        <button type="button" aria-pressed={filter === "inactive"} data-active={filter === "inactive" || undefined} onClick={() => setFilter("inactive")}>Inativos</button>
       </div>
     </div>
     <div className={styles.list}>{visible.map((resource) => <ResourceRow resource={resource} key={`${resource.key}:${resource.enabled}:${resource.requestPending}`} highlighted={resource.key === focusKey} />)}</div>
@@ -57,11 +60,12 @@ function ResourceRow({ resource, highlighted }: { resource: ResourceItem; highli
   const targetEnabled = !resource.enabled;
   useEffect(() => { if (state.status === "success") router.refresh(); }, [state.status, router]);
 
-  const sellableRequest = !resource.enabled && !resource.canActivate && resource.monthlyPriceCents != null;
-  return <article id={`resource-${resource.key}`} className={styles.resource} data-highlighted={highlighted || undefined}>
+  const sellableRequest = !resource.enabled && resource.canRequest;
+  const resourceId = `resource-${resource.key}`;
+  return <article id={resourceId} className={styles.resource} data-highlighted={highlighted || undefined} tabIndex={highlighted ? -1 : undefined} aria-labelledby={`${resourceId}-title`}>
     <div className={styles.resourceMain}>
       <div className={styles.copy}>
-        <div className={styles.titleLine}><strong>{resource.label}</strong>{resource.core ? <span className={styles.locked}>Sempre ativo</span> : resource.enabled ? <span className={styles.active}>Ativo</span> : <span className={styles.inactive}>Inativo</span>}</div>
+        <div className={styles.titleLine}><strong id={`${resourceId}-title`}>{resource.label}</strong>{resource.core ? <span className={styles.locked}>Sempre ativo</span> : resource.enabled ? <span className={styles.active}>Ativo</span> : <span className={styles.inactive}>Inativo</span>}</div>
         <p>{resource.description}</p>
         {resource.dependencies.length > 0 ? <small>Usa também: {resource.dependencies.join(", ")}</small> : null}
         {sellableRequest ? <small><strong>Adicional: + {money(resource.monthlyPriceCents!)}/mês</strong></small> : null}

@@ -1,12 +1,12 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
 export class DriverSettingsService {
   static async load() {
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("driver", PERMISSIONS.DELIVERY_MANAGE);
     if (!context.storeId) throw new Error("Uma unidade ativa é necessária");
     const admin = createAdminClient();
 

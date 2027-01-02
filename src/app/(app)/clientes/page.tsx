@@ -12,6 +12,11 @@ function dateLabel(value: string | null) {
   return new Date(value).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
 }
 
+function customerInitials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2)
+    .map((part) => Array.from(part)[0] ?? "").join("").toLocaleUpperCase("pt-BR");
+}
+
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string; sort?: string }> }) {
   const params = await searchParams;
   const { customers, search, sort } = await CustomerService.list(params.q, params.sort);
@@ -53,9 +58,12 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           </div>
         ) : customers.map((customer) => (
           <Link href={`/clientes/${customer.id}`} key={customer.id} className={styles.row}>
-            <div className={styles.identity}>
-              <span className={styles.name}>{customer.name}</span>
-              <span className={styles.contact}>{customer.phone || customer.email || "Sem contato informado"}</span>
+            <div className={styles.customer}>
+              <span className={styles.initials} aria-hidden="true">{customerInitials(customer.name)}</span>
+              <div className={styles.identity}>
+                <span className={styles.name}>{customer.name}</span>
+                <span className={styles.contact}>{customer.phone || customer.email || "Sem contato informado"}</span>
+              </div>
             </div>
             <div className={styles.stat}><span>Pedidos</span><strong>{customer.orders_count}</strong></div>
             <div className={styles.stat}><span>Total gasto</span><strong>{formatCents(Number(customer.total_spent_cents))}</strong></div>
