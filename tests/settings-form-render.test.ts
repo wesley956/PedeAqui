@@ -10,6 +10,7 @@ import DiningSettingsPage from "@/app/(app)/configuracoes/salao/page";
 import CashSettingsPage from "@/app/(app)/configuracoes/caixa/page";
 import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { DriverHistoryPolicyService } from "@/server/delivery/driver-history-policy-service";
 import pageStyles from "@/app/(app)/configuracoes/settings-form.module.css";
 import controlStyles from "@/components/ui/form-controls.module.css";
 import buttonStyles from "@/components/ui/button.module.css";
@@ -87,6 +88,12 @@ describe("settings editors preserve the existing server form contracts", () => {
     expect(html).toContain("&quot;weekday&quot;:5,&quot;opensAt&quot;:&quot;21:00&quot;,&quot;closesAt&quot;:&quot;01:00&quot;");
     expect(html).toContain("Salvar horários");
     exportFixture("store-hours", html);
+  });
+  it("shows delivery settings without the driver portal when the plan excludes it", async () => {
+    vi.mocked(DriverHistoryPolicyService.get).mockResolvedValueOnce(null);
+    const html = renderToStaticMarkup(await DeliverySettingsPage());
+    expect(labeledForm(html, "Regras da entrega")).toContain("Salvar entrega");
+    expect(html).not.toContain('name="driverHistoryVisible"');
   });
   it("preserves disabled delivery and neighborhoods while keeping the history policy independent", async () => {
     const html = renderToStaticMarkup(await DeliverySettingsPage());

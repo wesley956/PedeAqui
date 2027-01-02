@@ -22,7 +22,8 @@ describe("management dashboard", () => {
   it("keeps revenue and order totals tied to the canonical dashboard snapshot", () => {
     expect(service).toContain('admin.rpc("dashboard_snapshot_internal"');
     expect(page).toContain("snapshot.previous_sales_cents");
-    expect(page).toContain("snapshot.sales_count + snapshot.open_orders");
+    expect(page).toContain('label="Pedidos concluídos" value={String(snapshot.sales_count)}');
+    expect(page).toContain('${snapshot.open_orders} em andamento agora');
     expect(page).not.toContain("previousCancellations");
     expect(page).not.toContain("previousLateDeliveries");
   });

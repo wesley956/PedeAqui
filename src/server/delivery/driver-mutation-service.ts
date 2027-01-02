@@ -2,8 +2,8 @@ import "server-only";
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 
 const uuid = z.string().uuid();
 const idempotencyKey = z.string().trim().min(8).max(240);
@@ -27,7 +27,7 @@ export class DriverMutationService {
   static async createDriver(input: z.input<typeof driverInput>, key: string) {
     const values = driverInput.parse(input);
     const safeKey = idempotencyKey.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_MANAGE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("delivery_create_driver_idempotent_internal", {
@@ -47,7 +47,7 @@ export class DriverMutationService {
     const id = uuid.parse(driverId);
     const values = driverUpdate.parse(input);
     const safeKey = idempotencyKey.parse(key);
-    const context = await authorize(PERMISSIONS.DELIVERY_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("deliveries", PERMISSIONS.DELIVERY_MANAGE);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
 

@@ -2,7 +2,7 @@ import "server-only";
 
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import type { PermissionKey } from "@/server/access/permissions";
 
 const uuid=z.string().uuid();
@@ -10,7 +10,7 @@ const permission=(value:string)=>value as PermissionKey;
 
 export class SupplierTermService {
   static async update(input:{ supplierId:string;paymentTermDays:number }){
-    const context=await authorize(permission("finance.manage"));
+    const context=await ModuleAccessService.requireWithPermission("finance", permission("finance.manage"));
     if(!context.storeId) throw new Error("Uma unidade ativa é necessária");
     const supplierId=uuid.parse(input.supplierId);
     const paymentTermDays=z.number().int().min(0).max(3650).parse(input.paymentTermDays);

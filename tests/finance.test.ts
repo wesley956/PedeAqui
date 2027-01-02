@@ -100,9 +100,11 @@ describe("finance idempotency and access",()=>{
   });
 
   it("authorizes mutations before admin access",()=>{
-    expect(mutationService).toContain("authorize(permission(\"finance.manage\"))");
-    expect(mutationService).toContain("authorize(permission(\"finance.settle\"))");
-    expect(mutationService.indexOf("authorize(permission(\"finance.manage\"))")).toBeLessThan(mutationService.indexOf("createadminclient()"));
+    const compactMutations = mutationService.replace(/\s+/g, "");
+    const manageGate = 'requirewithpermission("finance",permission("finance.manage"))';
+    expect(compactMutations).toContain(manageGate);
+    expect(compactMutations).toContain('requirewithpermission("finance",permission("finance.settle"))');
+    expect(compactMutations.indexOf(manageGate)).toBeLessThan(compactMutations.indexOf("createadminclient()"));
   });
 
   it("only loads DRE/report after finance.reports permission",()=>{

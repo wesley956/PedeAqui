@@ -1,5 +1,5 @@
 {
-  "capturedAt": "2026-10-29",
+  "capturedAt": "2026-12-20",
   "migrations": [
     [
       "20260823090844",
@@ -544,6 +544,50 @@
     [
       "20261029161546",
       "print_agent_on_demand_diagnostics"
+    ],
+    [
+      "20261111224213",
+      "public_item_notes_setting"
+    ],
+    [
+      "20261112112911",
+      "waiting_queue_answered_auto_close"
+    ],
+    [
+      "20261112231738",
+      "safe_unanswered_bot_recovery"
+    ],
+    [
+      "20261114224918",
+      "whatsapp_bot_preopen_window"
+    ],
+    [
+      "20261127051641",
+      "pdv_events"
+    ],
+    [
+      "20261209230550",
+      "pdv_repeat_modifiers"
+    ],
+    [
+      "20261211222108",
+      "whatsapp_stale_business_pause_recovery"
+    ],
+    [
+      "20261211223818",
+      "customer_requested_attention_snapshot"
+    ],
+    [
+      "20261211224046",
+      "customer_attention_unanswered_requests"
+    ],
+    [
+      "20261211225430",
+      "customer_attention_scoped_lookup"
+    ],
+    [
+      "20261220135413",
+      "financial_report_daily_cashflow"
     ]
   ]
 }

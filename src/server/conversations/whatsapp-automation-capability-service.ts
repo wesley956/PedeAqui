@@ -12,8 +12,8 @@ import {
   type BusinessType,
   type ModuleKey,
 } from "@/modules/module-catalog";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { OrderPaymentProviderConfigService } from "@/server/payments/order-payment-provider-config-service";
 import { workflowEligibilityByNotification } from "@/server/conversations/order-workflow-visibility";
 import type { PersistedOrderWorkflowSettings } from "@/server/conversations/order-workflow-visibility";
@@ -107,7 +107,7 @@ async function structuralModules(organizationId: string, storeId: string) {
 
 export class WhatsAppAutomationCapabilityService {
   static async loadCurrentStore(): Promise<WhatsAppAutomationStructuralSnapshot> {
-    const context = await authorize(PERMISSIONS.INTEGRATIONS_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.INTEGRATIONS_MANAGE);
     if (!context.storeId) throw new Error("Selecione uma unidade para configurar as automações do WhatsApp.");
     return this.loadForStore(context.organizationId, context.storeId);
   }

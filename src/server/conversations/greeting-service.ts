@@ -1,6 +1,9 @@
 import { classifyNonCommercialContact } from "@/server/conversations/whatsapp-non-commercial";
+import { botPreopenOpeningTime } from "@/server/conversations/bot-preopen-window";
 import { isPreventiveHandoffEnabled, requestPreventiveHandoff } from "@/server/conversations/whatsapp-preventive-handoff";
 import "server-only";
+import { loadEventClosure } from "@/server/pdv/events/event-closure";
+import { eventClosureMessage } from "@/server/menu/store-operational-status-core";
 
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -32,6 +35,7 @@ import { createIntelligenceContext } from "@/server/intelligence/context";
 import { IntelligenceCatalogAdapter, type CatalogSearchResult } from "@/server/intelligence/catalog-adapter";
 import { catalogAvailabilityQuery } from "@/server/conversations/whatsapp-service-recovery";
 import { normalizeBotInput } from "@/server/conversations/bot-menu";
+import { isExplicitHumanAttentionRequest } from "@/server/conversations/human-attention-policy";
 
 type IngestResult = {
   conversation_id?: string;
@@ -253,7 +257,7 @@ export class ConversationGreetingService {
 
     const [{ data: settings, error: settingsError }, { data: contact, error: contactError }, { data: store, error: storeError }, { data: menuSettings, error: menuError }, { data: inbound, error: inboundError }, { data: session, error: sessionError }] = await Promise.all([
       admin.from("store_conversation_settings")
-        .select("whatsapp_enabled, whatsapp_phone_number_id, access_token_secret_ref, default_bot_enabled, whatsapp_orders_enabled, greeting_enabled, greeting_template, greeting_fallback_message, bot_menu_mode, bot_display_name, handoff_message, unknown_intent_message")
+        .select("whatsapp_enabled, whatsapp_phone_number_id, access_token_secret_ref, default_bot_enabled, whatsapp_orders_enabled, greeting_enabled, greeting_template, greeting_fallback_message, bot_menu_mode, bot_display_name, handoff_message, unknown_intent_message, bot_preopen_minutes")
         .eq("organization_id", conversation.organization_id)
         .eq("store_id", conversation.store_id)
         .maybeSingle(),
@@ -274,7 +278,7 @@ export class ConversationGreetingService {
         .eq("store_id", conversation.store_id)
         .maybeSingle(),
       admin.from("messages")
-        .select("body, content_type")
+        .select("body, content_type, created_at")
         .eq("organization_id", conversation.organization_id)
         .eq("store_id", conversation.store_id)
         .eq("conversation_id", conversation.id)
@@ -357,7 +361,8 @@ export class ConversationGreetingService {
       && session.step === "awaiting_tracking_code"
       ? "awaiting_tracking_code"
       : "menu";
-    let intent = resolveWhatsAppBotIntent(inbound.body, activeStep);
+    let intent = resolveWhatsAppBotIntent(inbound.body, activeStep, { allowWhatsAppOrders: Boolean(settings.whatsapp_orders_enabled) });
+    if (isExplicitHumanAttentionRequest(inbound.body) && normalizeBotInput(inbound.body) !== "3") intent = "handoff";
     if (intent === "unknown" && settings.unknown_intent_message?.trim()) {
       // Bound the lookup and scope it to this store/conversation. A second unresolved
       // request after a recent fallback belongs to the team, not another menu loop.
@@ -407,6 +412,44 @@ export class ConversationGreetingService {
     }
 
     const menuUrl = buildPublicMenuUrl(appUrl, store.slug);
+    if (["menu", "menu_link", "hours", "order_start", "unknown"].includes(intent)) {
+      const eventClosure = await loadEventClosure(conversation.organization_id, conversation.store_id);
+      if (eventClosure) {
+        await sendBotText(botContext, `${eventClosureMessage(eventClosure, store.timezone || "America/Sao_Paulo")} Você pode consultar um pedido existente ou falar com a equipe.`, `auto:event-closed:${ingest.message_id}`);
+        return;
+      }
+    }
+    // Pre-opening is a reply-only WhatsApp period. A customer can see the menu
+    // before checkout opens, without changing regular greeting/order settings.
+    if (Number(settings.bot_preopen_minutes ?? 0) > 0
+      && store.status === "active"
+      && store.timezone
+      && (intent === "menu" || intent === "menu_link" || intent === "unknown")) {
+      const { data: earlyHours, error: earlyHoursError } = await admin.from("store_hours")
+        .select("weekday, opens_at, active")
+        .eq("organization_id", conversation.organization_id)
+        .eq("store_id", conversation.store_id)
+        .eq("active", true);
+      if (earlyHoursError) throw earlyHoursError;
+      const clock = new Date();
+      const preopen = {
+        timezone: store.timezone,
+        hours: earlyHours ?? [],
+        minutes: Number(settings.bot_preopen_minutes),
+      };
+      const opening = botPreopenOpeningTime({ ...preopen, now: clock });
+      const received = new Date(inbound.created_at);
+      if (opening
+        && Number.isFinite(received.getTime())
+        && received.getTime() <= clock.getTime()
+        && clock.getTime() - received.getTime() <= 5 * 60 * 1000
+        && botPreopenOpeningTime({ ...preopen, now: received }) === opening) {
+        const reply = `Olá! 👋 Bem-vindo à ${store.name}! 🍕\n\nConfira nosso cardápio: ${menuUrl}\n\n🕖 Abrimos às ${opening}! Você já pode conferir nossas opções. Faça seu pedido após as 19 hrs 😊`;
+        const sent = await sendBotText(botContext, reply, `auto:preopen:${ingest.message_id}`);
+        if (sent === "sent") await updateBotSession(conversation.id, "menu", ingest.message_id);
+        return;
+      }
+    }
     const menuMode = (settings.bot_menu_mode ?? "menu_first") as WhatsAppBotMenuMode;
     if (settings.greeting_enabled) {
       if (intent === "menu" || intent === "unknown") {
@@ -462,12 +505,23 @@ export class ConversationGreetingService {
 
     if (intent === "handoff" || intent === "benefit_handoff") {
       await sendBotText(botContext, settings.handoff_message, responseKey);
-      await admin.rpc("conversation_request_human_attention_internal", {
-        p_conversation_id: conversation.id,
-        p_reason_code: intent === "benefit_handoff" ? "benefit_handoff" : "explicit_handoff",
-        p_reason: intent === "benefit_handoff" ? "Cliente contestou saldo ou benefício no WhatsApp" : "Cliente solicitou atendimento humano pelo menu do WhatsApp",
-        p_source: "bot",
-      });
+      if (intent === "benefit_handoff" || isExplicitHumanAttentionRequest(inbound.body)) {
+        await admin.rpc("conversation_request_human_attention_internal", {
+          p_conversation_id: conversation.id,
+          p_reason_code: intent === "benefit_handoff" ? "benefit_handoff" : "explicit_handoff",
+          p_reason: intent === "benefit_handoff" ? "Cliente contestou saldo ou benefício no WhatsApp" : "Cliente solicitou atendimento humano pelo menu do WhatsApp",
+          p_source: "bot",
+        });
+      } else {
+        await admin.rpc("conversation_transition_internal", {
+          p_conversation_id: conversation.id,
+          p_target_state: "waiting_agent",
+          p_assigned_user_id: null,
+          p_reason: "Robô não compreendeu a solicitação; revisão pela equipe",
+          p_actor_user_id: null,
+          p_source: "bot",
+        });
+      }
       await recordGrowthOperationalEvent({
         organizationId: conversation.organization_id,
         storeId: conversation.store_id,

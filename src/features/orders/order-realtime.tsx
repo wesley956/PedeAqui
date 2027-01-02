@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 
 const REFRESH_COALESCE_MS = 160;
 
@@ -30,8 +30,8 @@ export function OrderRealtime({ storeId }: { storeId: string }) {
         "postgres_changes",
         { event: "*", schema: "public", table: "orders", filter: scope.filter },
         scheduleRefresh,
-      )
-      .subscribe();
+      );
+    subscribeRealtimeChannel(channel);
 
     return () => {
       if (refreshTimerRef.current !== null) {

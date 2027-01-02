@@ -27,7 +27,7 @@ O snapshot é sempre escopado por `organization_id` + `store_id`. As consultas d
 | Pedido sem confirmação | P1 | 10 min, exceto agendamento futuro | por pedido | confirmar/rejeitar/cancelar ou sair de `pending_confirmation` |
 | Pedido confirmado sem avanço | P1 | 90 min sem atualização | por pedido | pedido avança, conclui ou cancela |
 | Entrega em rota acima do esperado | P1 | 90 min em rota OU 15 min além de `promised_by_at` | por entrega | entrega conclui/cancela ou deixa a condição |
-| Realtime degradado | P1 | última telemetria da janela de 10 min ainda é `failure` | `realtime-degraded` | evento posterior `success`/`recovered` |
+| Realtime degradado | P1 | ao menos uma tela registrou falha de conexão sem recuperação nos últimos 10 min | `realtime-degraded` | todas as telas com falha registram conexão ou recuperação, ou a falha sai da janela |
 | Falhas repetidas no checkout | P1 | 3+ falhas na janela de 10 min | `checkout-failure-burst` | janela deixa de atingir o limiar |
 
 O navegador ainda possui seu indicador imediato de conexão Realtime. Ele orienta a não apertar F5 e a aguardar a reconciliação automática.
@@ -56,7 +56,7 @@ O navegador ainda possui seu indicador imediato de conexão Realtime. Ele orient
 2. Não recarregue repetidamente e não duplique ações; a aplicação faz reconciliação periódica.
 3. Aguarde o indicador voltar para **Ao vivo**.
 4. Se continuar degradado, use os dados reconciliados e registre o incidente para investigação de Supabase/rede.
-5. Recuperação: telemetria posterior `success` ou `recovered` e badge conectado.
+5. Recuperação pela confirmação de conexão da mesma tela e pelo indicador **Ao vivo**. Eventos de processamento de pedidos e tentativas de reconexão ficam fora do cálculo.
 
 ## Runbook P1 — checkout falhando
 

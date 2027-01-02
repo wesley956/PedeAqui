@@ -1,5 +1,7 @@
 import "server-only";
 
+import { printClaimPreparationBudgetMs, printClaimReleaseBudgetMs, PrintClaimPreparationError, withinPrintClaimDeadline } from "@/server/printing/claim-preparation";
+
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize } from "@/server/access/authorize";
@@ -61,7 +63,8 @@ export class PrintQueueService {
     }, (agent) => agent !== null);
   }
 
-  static async claim(agent: AuthenticatedAgent, limit = 5) {
+  static async claim(agent: AuthenticatedAgent, limit = 5, deadline = Date.now() + printClaimPreparationBudgetMs) {
+    if (Date.now() >= deadline) throw new PrintClaimPreparationError();
     const safeLimit = z.number().int().min(1).max(20).parse(limit);
     const admin = createAdminClient();
     const { data, error } = await admin.rpc("print_agent_claim_internal", { p_agent_id: agent.id, p_limit: safeLimit });
@@ -69,100 +72,134 @@ export class PrintQueueService {
     const jobs = Array.isArray(data) ? data : [];
     if (jobs.length === 0) return [];
 
-    const printerIds = [...new Set(jobs.map((job) => String(job.printer_id)))];
-    const orderIds = [...new Set(jobs.map((job) => typeof job.order_id === "string" ? job.order_id : null).filter((id): id is string => Boolean(id)))];
-    const externalPromise = orderIds.length > 0
-      ? admin.from("external_orders")
-        .select("order_id, provider, external_order_id, payment_owner, logistics_owner, sync_status, last_snapshot")
-        .eq("organization_id", agent.organization_id)
-        .eq("store_id", agent.store_id)
-        .in("order_id", orderIds)
-      : Promise.resolve({ data: [], error: null });
-    const [
-      { data: printers, error: printerError },
-      { data: preferences, error: preferencesError },
-      { data: externalRows, error: externalError },
-    ] = await Promise.all([
-      admin.from("printers")
-        .select("id, name, connection_type, connection_address, connection_port, paper_width_mm")
-        .eq("organization_id", agent.organization_id)
-        .eq("store_id", agent.store_id)
-        .in("id", printerIds),
-      admin.from("store_print_preferences")
-        .select("show_customer_name, show_customer_phone, show_delivery_address, show_item_modifiers, show_item_notes, show_prices, show_payment, show_footer, footer_text, text_size, item_layout, order_section_title, drinks_section_title, drink_category_ids")
-        .eq("organization_id", agent.organization_id)
-        .eq("store_id", agent.store_id)
-        .maybeSingle(),
-      externalPromise,
-    ]);
-    if (printerError) throw printerError;
-    if (preferencesError) throw preferencesError;
-    if (externalError) throw externalError;
-    const printPreferences = resolveOrderPrintPreferences(preferences);
-    const byId = new Map((printers ?? []).map((printer) => [printer.id, printer]));
-    const externalByOrderId = new Map<string, NonNullable<ReturnType<typeof sanitizeExternalOrderPresentation>>>();
-    for (const row of externalRows ?? []) {
-      const external = sanitizeExternalOrderPresentation({
-        provider: String(row.provider ?? ""),
-        external_order_id: String(row.external_order_id ?? ""),
-        payment_owner: String(row.payment_owner ?? ""),
-        logistics_owner: typeof row.logistics_owner === "string" ? row.logistics_owner : null,
-        sync_status: String(row.sync_status ?? "attention"),
-        last_snapshot: row.last_snapshot,
-      });
-      if (external && typeof row.order_id === "string") externalByOrderId.set(row.order_id, external);
-    }
-
-    const ready = [];
-    for (const job of jobs) {
-      const printer = byId.get(String(job.printer_id));
-      if (!printer) {
-        await admin.rpc("print_agent_fail_internal", { p_agent_id: agent.id, p_job_id: job.id, p_error: "printer configuration unavailable" });
-        continue;
-      }
-      try {
-        const jobTextSize = textSize.catch("normal").parse(job.text_size);
-        const jobPreferences = { ...printPreferences, text_size: jobTextSize };
-        const external = typeof job.order_id === "string" ? externalByOrderId.get(job.order_id) ?? null : null;
-        const payload = external ? withExternalPrintIdentity(job.payload, external) : job.payload;
-        const rendered = job.rendered_content || (() => {
-          const document = renderPrintDocument(
-            payload,
-            String(job.document_type) as PrintDocumentType,
-            Number(printer.paper_width_mm),
-            Boolean(job.is_reprint),
-            jobPreferences,
-          );
-          return external ? prependExternalPrintIdentity(document, external) : document;
-        })();
-        if (!job.rendered_content) {
-          const { error: updateError } = await admin.from("print_jobs")
-            .update({ rendered_content: rendered, payload, updated_at: new Date().toISOString() })
-            .eq("id", job.id).eq("claimed_by_agent_id", agent.id).eq("status", "processing");
-          if (updateError) throw updateError;
+    // No response (and therefore no physical print) has been handed to the agent yet.
+    // Keep failed jobs owned by their existing failure RPC; do not race its retry/fallback.
+    const releasable = new Map(jobs.map((job) => [job.id, job]));
+    try {
+      return await withinPrintClaimDeadline(deadline, async (signal) => {
+        const printerIds = [...new Set(jobs.map((job) => String(job.printer_id)))];
+        const orderIds = [...new Set(jobs.map((job) => typeof job.order_id === "string" ? job.order_id : null).filter((id): id is string => Boolean(id)))];
+        const externalPromise = orderIds.length > 0
+          ? admin.from("external_orders")
+            .select("order_id, provider, external_order_id, payment_owner, logistics_owner, sync_status, last_snapshot")
+            .eq("organization_id", agent.organization_id)
+            .eq("store_id", agent.store_id)
+            .in("order_id", orderIds).abortSignal(signal)
+          : Promise.resolve({ data: [], error: null });
+        const [
+          { data: printers, error: printerError },
+          { data: preferences, error: preferencesError },
+          { data: externalRows, error: externalError },
+        ] = await Promise.all([
+          admin.from("printers")
+            .select("id, name, connection_type, connection_address, connection_port, paper_width_mm")
+            .eq("organization_id", agent.organization_id)
+            .eq("store_id", agent.store_id)
+            .in("id", printerIds).abortSignal(signal),
+          admin.from("store_print_preferences")
+            .select("show_customer_name, show_customer_phone, show_delivery_address, show_item_modifiers, show_item_notes, show_prices, show_payment, show_footer, footer_text, text_size, item_layout, order_section_title, drinks_section_title, drink_category_ids")
+            .eq("organization_id", agent.organization_id)
+            .eq("store_id", agent.store_id)
+            .abortSignal(signal).maybeSingle(),
+          externalPromise,
+        ]);
+        if (printerError) throw printerError;
+        if (preferencesError) throw preferencesError;
+        if (externalError) throw externalError;
+        const printPreferences = resolveOrderPrintPreferences(preferences);
+        const byId = new Map((printers ?? []).map((printer) => [printer.id, printer]));
+        const externalByOrderId = new Map<string, NonNullable<ReturnType<typeof sanitizeExternalOrderPresentation>>>();
+        for (const row of externalRows ?? []) {
+          const external = sanitizeExternalOrderPresentation({
+            provider: String(row.provider ?? ""),
+            external_order_id: String(row.external_order_id ?? ""),
+            payment_owner: String(row.payment_owner ?? ""),
+            logistics_owner: typeof row.logistics_owner === "string" ? row.logistics_owner : null,
+            sync_status: String(row.sync_status ?? "attention"),
+            last_snapshot: row.last_snapshot,
+          });
+          if (external && typeof row.order_id === "string") externalByOrderId.set(row.order_id, external);
         }
-        ready.push({
-          id: job.id,
-          copies: Number(job.copies),
-          documentType: String(job.document_type),
-          renderedContent: rendered,
-          textSize: jobTextSize,
-          lineSpacing: printLineSpacingSchema.catch("normal").parse(job.line_spacing),
-          printer: {
-            id: printer.id,
-            name: printer.name,
-            connectionType: printer.connection_type,
-            address: printer.connection_address,
-            port: printer.connection_port,
-            paperWidthMm: Number(printer.paper_width_mm),
-          },
-        });
-      } catch (renderError) {
-        const message = renderError instanceof Error ? renderError.message : "render failed";
-        await admin.rpc("print_agent_fail_internal", { p_agent_id: agent.id, p_job_id: job.id, p_error: message.slice(0, 2000) });
-      }
+
+        const ready = [];
+        for (const job of jobs) {
+          signal.throwIfAborted();
+          const printer = byId.get(String(job.printer_id));
+          if (!printer) {
+            releasable.delete(job.id);
+            await admin.rpc("print_agent_fail_internal", { p_agent_id: agent.id, p_job_id: job.id, p_error: "printer configuration unavailable" });
+            continue;
+          }
+          try {
+            const jobTextSize = textSize.catch("normal").parse(job.text_size);
+            const jobPreferences = { ...printPreferences, text_size: jobTextSize };
+            const external = typeof job.order_id === "string" ? externalByOrderId.get(job.order_id) ?? null : null;
+            const payload = external ? withExternalPrintIdentity(job.payload, external) : job.payload;
+            const rendered = job.rendered_content || (() => {
+              const document = renderPrintDocument(
+                payload,
+                String(job.document_type) as PrintDocumentType,
+                Number(printer.paper_width_mm),
+                Boolean(job.is_reprint),
+                jobPreferences,
+              );
+              return external ? prependExternalPrintIdentity(document, external) : document;
+            })();
+            if (!job.rendered_content) {
+              const { error: updateError } = await admin.from("print_jobs")
+                .update({ rendered_content: rendered, payload, updated_at: new Date().toISOString() })
+                .eq("id", job.id).eq("claimed_by_agent_id", agent.id).eq("status", "processing")
+                .eq("attempts", job.attempts).eq("processing_at", job.processing_at).abortSignal(signal);
+              if (updateError) throw updateError;
+            }
+            signal.throwIfAborted();
+            ready.push({
+              id: job.id,
+              copies: Number(job.copies),
+              documentType: String(job.document_type),
+              renderedContent: rendered,
+              textSize: jobTextSize,
+              lineSpacing: printLineSpacingSchema.catch("normal").parse(job.line_spacing),
+              printer: {
+                id: printer.id,
+                name: printer.name,
+                connectionType: printer.connection_type,
+                address: printer.connection_address,
+                port: printer.connection_port,
+                paperWidthMm: Number(printer.paper_width_mm),
+              },
+            });
+          } catch (renderError) {
+            if (signal.aborted) throw renderError;
+            releasable.delete(job.id);
+            const message = renderError instanceof Error ? renderError.message : "render failed";
+            await admin.rpc("print_agent_fail_internal", { p_agent_id: agent.id, p_job_id: job.id, p_error: message.slice(0, 2000) });
+          }
+        }
+        signal.throwIfAborted();
+        return ready;
+      });
+    } catch {
+      const releasedAt = new Date().toISOString();
+      const releaseSignal = AbortSignal.timeout(printClaimReleaseBudgetMs);
+      const releases = await Promise.allSettled([...releasable.values()].map(async (job) => {
+        // Compare the exact reservation. A late request cannot release a newer attempt,
+        // another agent's lease, a completed print or a concurrently cancelled job.
+        const { error: releaseError } = await admin.from("print_jobs").update({
+          status: "pending", available_at: releasedAt, processing_at: null,
+          claimed_by_agent_id: null, lease_expires_at: null, updated_at: releasedAt,
+          last_error: "Preparação interrompida antes do envio ao agente; aguardando nova tentativa.",
+        }).eq("organization_id", agent.organization_id).eq("store_id", agent.store_id)
+          .eq("id", job.id).eq("status", "processing").eq("claimed_by_agent_id", agent.id)
+          .eq("attempts", job.attempts).eq("processing_at", job.processing_at).abortSignal(releaseSignal);
+        if (releaseError) throw releaseError;
+      }));
+      console.warn("print_claim_preparation_retry", {
+        agentId: agent.id, jobs: releasable.size,
+        releaseFailures: releases.filter((result) => result.status === "rejected").length,
+      });
+      throw new PrintClaimPreparationError();
     }
-    return ready;
   }
 
   static async acknowledge(agent: AuthenticatedAgent, jobId: string) {

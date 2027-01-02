@@ -1,0 +1,48 @@
+name: PR1370 Release Safety
+on:
+  push:
+    branches: [fix/pdv-repeat-modifiers-20261209]
+    paths:
+      - '.github/workflows/pr1370-release-safety.yml'
+      - 'scripts/ops/pr1370-phase.json'
+permissions:
+  contents: read
+concurrency:
+  group: pedeaqui-pr1370-safety
+  cancel-in-progress: false
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: production-vps
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare authorized SSH connection
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/pedeaqui
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/pedeaqui ~/.ssh/known_hosts
+      - name: Backup or verify the production release
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          set -euo pipefail
+          phase=$(node -p 'require("./scripts/ops/pr1370-phase.json").phase')
+          test "$phase" = backup || test "$phase" = verify
+          scp -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes scripts/ops/pr1370-config-snapshot.mjs "root@$VPS_HOST:/opt/pedeaqui/incoming/pr1370-config-snapshot.mjs"
+          if [ "$phase" = backup ]; then
+            scp -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes docs/ops/pr1370/rollback-function.sql "root@$VPS_HOST:/opt/pedeaqui/incoming/pr1370-rollback-function.sql"
+            ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$VPS_HOST" 'bash -s' < scripts/ops/pr1370-vps-backup.sh
+          else
+            expected=$(node -p 'require("./scripts/ops/pr1370-phase.json").expectedCommit')
+            [[ "$expected" =~ ^[0-9a-f]{40}$ ]]
+            ssh -i ~/.ssh/pedeaqui -o BatchMode=yes -o StrictHostKeyChecking=yes "root@$VPS_HOST" "bash -s -- $expected" < scripts/ops/pr1370-vps-verify.sh
+          fi
+      - name: Remove runner credentials
+        if: always()
+        run: rm -f ~/.ssh/pedeaqui ~/.ssh/known_hosts

@@ -41,6 +41,7 @@ describe("modular contract regression matrix", () => {
     expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: true, activeModuleKeys: active, grantedPermissions: new Set(), entitlementAllowed: true }).reason).toBe("permission_denied");
     expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: false, activeModuleKeys: active, grantedPermissions: new Set([permission]), entitlementAllowed: true }).reason).toBe("disabled_by_store");
     expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: true, activeModuleKeys: active, grantedPermissions: new Set([permission]), entitlementAllowed: false }).reason).toBe("not_in_plan");
+    expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: false, activeModuleKeys: active, grantedPermissions: new Set([permission]), entitlementAllowed: false }).reason).toBe("not_in_plan");
     expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: true, activeModuleKeys: new Set<ModuleKey>(["deliveries"]), grantedPermissions: new Set([permission]), entitlementAllowed: true }).reason).toBe("missing_dependency");
     expect(resolveModuleAvailability({ definition, businessType: "restaurant", storeEnabled: true, activeModuleKeys: active, grantedPermissions: new Set([permission]), entitlementAllowed: true }).available).toBe(true);
   });

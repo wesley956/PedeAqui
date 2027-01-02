@@ -63,11 +63,17 @@ describe("WhatsApp recovery integration", () => {
   it("exits a recent fallback loop and scopes the history lookup to tenant/store/conversation", async () => {
     replies = [{ body: "Não entendi\n\nMenu" }];
     await ConversationGreetingService.afterInbound(ingest, "test-request");
-    expect(rpc).toHaveBeenCalledWith("conversation_request_human_attention_internal", expect.objectContaining({ p_conversation_id: "conversation" }));
+    expect(rpc).toHaveBeenCalledWith("conversation_transition_internal", expect.objectContaining({ p_conversation_id: "conversation", p_target_state: "waiting_agent" }));
+    expect(rpc.mock.calls.some(([name]) => name === "conversation_request_human_attention_internal")).toBe(false);
     const history = calls.find((c) => c.filters.some((f) => f[1] === "sender_type"));
     expect(history?.filters).toEqual(expect.arrayContaining([
       ["eq", "organization_id", "organization"], ["eq", "store_id", "store"], ["eq", "conversation_id", "conversation"],
     ]));
+  });
+  it.each(["Quero falar com uma pessoa", "Quero atendimento humano", "Alguém pode me atender?"])("keeps a real request for a person explicitly signaled: %s", async request => {
+    body = request;
+    await ConversationGreetingService.afterInbound(ingest, "test-request");
+    expect(rpc).toHaveBeenCalledWith("conversation_request_human_attention_internal", expect.objectContaining({ p_conversation_id: "conversation", p_reason_code: "explicit_handoff" }));
   });
   it("answers the configured location without replacing an active checkout session", async () => {
     body = "Qual o endereço?";

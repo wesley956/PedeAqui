@@ -163,7 +163,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
             {items.map((item) => (
               <div key={item.id} className={styles.item}>
                 <div className={styles.itemMain}><strong>{item.quantity}× {item.product_name_snapshot}</strong><strong>{money(item.line_total_cents)}</strong></div>
-                {item.modifiers.length > 0 ? <div className={styles.itemMeta}>{item.modifiers.map((modifier) => `${modifier.modifier_name_snapshot}${Number(modifier.unit_price_cents) > 0 ? ` (+${money(modifier.unit_price_cents)})` : ""}`).join(" · ")}</div> : null}
+                {item.modifiers.length > 0 ? <div className={styles.itemMeta}>{item.modifiers.map((modifier) => `${(modifier.quantity ?? 1) > 1 ? `${modifier.quantity}x ` : ""}${modifier.modifier_name_snapshot}${Number(modifier.unit_price_cents) > 0 ? ` (+${money(modifier.unit_price_cents * (modifier.quantity ?? 1))})` : ""}`).join(" · ")}</div> : null}
                 {item.note ? <div className={styles.itemMeta}><strong>Observação:</strong> {item.note}</div> : null}
               </div>
             ))}

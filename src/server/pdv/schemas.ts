@@ -6,9 +6,7 @@ export const posSaleItemSchema = z.object({
   productId: z.string().uuid(),
   quantity: z.number().int().min(1).max(999),
   note: z.string().trim().max(500).optional().default(""),
-  modifierIds: z.array(z.string().uuid()).max(40).superRefine((ids, ctx) => {
-    if (new Set(ids).size !== ids.length) ctx.addIssue({ code: "custom", message: "Adicional duplicado" });
-  }),
+  modifierIds: z.array(z.string().uuid()).max(40),
 });
 
 export const posPaymentLineSchema = z.object({
@@ -43,6 +41,7 @@ export const posGrowthSchema = z.object({
 }).default({ cashbackRedeemCents: 0, loyaltyRedeemPoints: 0 });
 
 export const posSaleSchema = z.object({
+  eventId: z.string().uuid().nullable().optional(),
   fulfillmentType: z.enum(["counter", "pickup"]).default("counter"),
   items: z.array(posSaleItemSchema).min(1).max(100),
   payments: z.array(posPaymentLineSchema).min(1).max(10),
