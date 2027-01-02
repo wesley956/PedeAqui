@@ -60,7 +60,9 @@ export class CartService {
     const { data: product, error } = await admin.from("products").select("id, name, image_url, price_cents, promotional_price_cents, active, availability, deleted_at").eq("id", productId).eq("organization_id", store.organization_id).eq("store_id", store.id).maybeSingle();
     if (error) throw error;
     if (!product || !product.active || product.deleted_at || product.availability !== "available") return null;
-    const effectivePromotion = await PromotionService.effectiveForProduct(store.id, product.id, store.timezone);
+    const effectivePromotion = await PromotionService.effectiveForProduct(
+      store.id, product.id, store.timezone, product.promotional_price_cents !== null,
+    );
     const promotionalPriceCents = effectivePromotionalPrice({
       priceCents: product.price_cents,
       legacyPromotionalPriceCents: product.promotional_price_cents,

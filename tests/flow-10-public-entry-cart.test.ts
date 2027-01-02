@@ -54,6 +54,7 @@ vi.mock("@/server/promotions/promotion-service", () => ({
   isPromotionActive: () => false,
   PromotionService: {
     schedulesForStore: vi.fn(async () => []),
+    supersededLegacyProductIds: vi.fn(async () => new Set<string>()),
     effectiveForProduct: vi.fn(async () => ({ hasSchedule: false, promotion: null })),
   },
 }));

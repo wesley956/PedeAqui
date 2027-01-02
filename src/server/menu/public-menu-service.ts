@@ -92,8 +92,13 @@ function operationalState({
 }
 
 async function applyScheduledPromotions(menu: PublicMenu, now: Date): Promise<PublicMenu> {
-  const schedules = await PromotionService.schedulesForStore(menu.store.id);
-  if (schedules.length === 0) return menu;
+  const hasLegacyPrices = menu.categories.some((category) =>
+    category.products.some((product) => product.promotional_price_cents !== null));
+  const [schedules, supersededLegacyIds] = await Promise.all([
+    PromotionService.schedulesForStore(menu.store.id),
+    PromotionService.supersededLegacyProductIds(menu.store.id, hasLegacyPrices),
+  ]);
+  if (schedules.length === 0 && supersededLegacyIds.size === 0) return menu;
 
   const byProduct = new Map<string, typeof schedules>();
   for (const promotion of schedules) {
@@ -106,7 +111,7 @@ async function applyScheduledPromotions(menu: PublicMenu, now: Date): Promise<Pu
     ...category,
     products: category.products.map((product) => {
       const productSchedules = byProduct.get(product.id) ?? [];
-      if (productSchedules.length === 0) return product;
+      if (productSchedules.length === 0 && !supersededLegacyIds.has(product.id)) return product;
 
       const activeSchedule = productSchedules
         .filter((schedule) => isPromotionActive(schedule, menu.store.timezone, now) && schedule.promotional_price_cents < product.price_cents)
@@ -143,7 +148,13 @@ async function applyScheduledPromotions(menu: PublicMenu, now: Date): Promise<Pu
 }
 
 async function applyScheduledPromotionToProduct(productState: PublicProduct, now: Date): Promise<PublicProduct> {
-  const effective = await PromotionService.effectiveForProduct(productState.store.id, productState.product.id, productState.store.timezone, now);
+  const effective = await PromotionService.effectiveForProduct(
+    productState.store.id,
+    productState.product.id,
+    productState.store.timezone,
+    productState.product.promotional_price_cents !== null,
+    now,
+  );
   if (!effective.hasSchedule) return productState;
   const promotion = effective.promotion;
   const active = promotion && promotion.promotional_price_cents < productState.product.price_cents;

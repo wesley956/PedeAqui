@@ -110,8 +110,11 @@ export class ComplementCategoryService {
     const categoryMap = new Map((categories ?? []).filter((category) => category.active).map((category) => [category.id, category]));
     const { data: products, error: productsError } = await admin.from("products").select("id,category_id,name,description,image_url,price_cents,promotional_price_cents,active,availability,sort_order").eq("organization_id", store.organization_id).eq("store_id", store.id).in("category_id", categoryIds).eq("active", true).eq("availability", "available").is("deleted_at", null).order("sort_order").order("name");
     if (productsError) throw productsError;
-    const schedules = await PromotionService.schedulesForStore(store.id);
     const eligibleProducts = (products ?? []).filter((product) => product.id !== sourceProductId);
+    const [schedules, supersededLegacyIds] = await Promise.all([
+      PromotionService.schedulesForStore(store.id),
+      PromotionService.supersededLegacyProductIds(store.id, eligibleProducts.some((product) => product.promotional_price_cents !== null)),
+    ]);
     const promotionPrices = new Map(eligibleProducts.map((product) => {
       const productSchedules = schedules.filter((row) => row.product_id === product.id);
       const promotion = productSchedules
@@ -120,7 +123,7 @@ export class ComplementCategoryService {
       return [product.id, effectivePromotionalPrice({
         priceCents: Number(product.price_cents),
         legacyPromotionalPriceCents: product.promotional_price_cents === null ? null : Number(product.promotional_price_cents),
-        hasSchedule: productSchedules.length > 0,
+        hasSchedule: productSchedules.length > 0 || supersededLegacyIds.has(product.id),
         promotion,
       })];
     }));
