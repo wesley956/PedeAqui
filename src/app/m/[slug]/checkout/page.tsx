@@ -111,7 +111,10 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
     line: `${address.street}, ${address.number}${address.complement ? ` · ${address.complement}` : ""} · ${address.district} · ${address.city}/${address.state}`,
   }));
   const deliveryAllowed = Boolean(menu.settings.allow_delivery && menu.delivery.enabled);
-  const paymentDefault = (query.erro === "pix_email_required" || query.erro === "invalid_payment_email") && enabledMethods.some((item) => item.method === "pix") ? "pix" : selectedPaymentValue;
+  const attemptedMethod = query.erro === "pix_email_required" || query.erro === "invalid_payment_email"
+    ? "pix" : query.erro === "invalid_change" ? "cash" : null;
+  const paymentDefault = attemptedMethod && enabledMethods.some((item) => item.method === attemptedMethod)
+    ? attemptedMethod : selectedPaymentValue;
   const couponDraft = query.erro === "benefit_invalid" ? cookieStore.get(`pedeaqui_coupon_draft_${slug}`)?.value ?? benefits?.current.couponCode ?? "" : benefits?.current.couponCode ?? "";
   const closedMessage = menu.operational.canOrder ? null : "A loja não está recebendo pedidos agora. Você pode montar o pedido e confirmar quando ela abrir.";
 
@@ -125,7 +128,16 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
     invalid_schedule: "quando", benefit_invalid: "cupom", benefit_unavailable: "cupom", total_updated: "resumo",
   };
   const blockForError = query.erro ? errorBlock[query.erro] ?? null : null;
-  const formError = blockForError && displayErrorMessage ? { block: blockForError, message: displayErrorMessage } : null;
+  const errorField: Partial<Record<string, "phone" | "localDateTime" | "email" | "changeFor">> = {
+    invalid_phone: "phone",
+    invalid_schedule: "localDateTime",
+    pix_email_required: "email",
+    invalid_payment_email: "email",
+    invalid_change: "changeFor",
+  };
+  const formError = blockForError && displayErrorMessage
+    ? { block: blockForError, message: displayErrorMessage, field: query.erro ? errorField[query.erro] : undefined }
+    : null;
   const topError = formError ? null : displayErrorMessage;
   const returningName = recognizedCustomer?.customer.name ? recognizedCustomer.customer.name.trim().split(/\s+/)[0] ?? null : null;
 

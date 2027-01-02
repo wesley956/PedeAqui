@@ -3,6 +3,7 @@ import "server-only";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize,AuthorizationError } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { EntitlementService } from "@/server/platform/entitlement-service";
 
 async function canManage(context:Awaited<ReturnType<typeof authorize>>){ try{ await authorize(PERMISSIONS.SCALE_MANAGE,context); return true; }catch(error){ if(error instanceof AuthorizationError) return false; throw error; } }
@@ -14,7 +15,8 @@ async function entitlement(admin:ReturnType<typeof createAdminClient>,organizati
 
 export class ScaleService{
   static async load(){
-    const context=await authorize(PERMISSIONS.SCALE_VIEW); const admin=createAdminClient(); const organizationId=context.organizationId;
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.SCALE_VIEW);
+    const admin=createAdminClient(); const organizationId=context.organizationId;
     const keys=["branding.white_label","domains.custom","scale.multiunit","scale.central_purchasing","scale.bi","integrations.marketplace"] as const;
     const [subscriptionResult,brandingResult,domainsResult,groupsResult,groupStoresResult,storesResult,canEdit,entitlements]=await Promise.all([
       admin.from("organization_subscriptions").select("id,plan_id,status,billing_interval,current_period_start,current_period_end,trial_ends_at,grace_ends_at,cancel_at_period_end,billing_provider_key,provider_customer_id,provider_subscription_id,updated_at").eq("organization_id",organizationId).order("created_at",{ ascending:false }).limit(1).maybeSingle(),
@@ -41,29 +43,37 @@ export class ScaleService{
   }
 
   static async configureBranding(input:{ whiteLabelEnabled:boolean;productName?:string|null;logoAssetRef?:string|null;faviconAssetRef?:string|null;primaryColor?:string|null;secondaryColor?:string|null;supportUrl?:string|null;hidePedeAquiBranding:boolean }){
-    const context=await authorize(PERMISSIONS.BRANDING_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.BRANDING_MANAGE);
     if(input.whiteLabelEnabled||input.hidePedeAquiBranding) await EntitlementService.require(PERMISSIONS.BRANDING_MANAGE,"branding.white_label",context);
     const admin=createAdminClient(); const { data,error }=await admin.rpc("configure_branding_entitled_internal",{ p_organization_id:context.organizationId,p_white_label_enabled:input.whiteLabelEnabled,p_product_name:input.productName??null,p_logo_asset_ref:input.logoAssetRef??null,p_favicon_asset_ref:input.faviconAssetRef??null,p_primary_color:input.primaryColor??null,p_secondary_color:input.secondaryColor??null,p_support_url:input.supportUrl??null,p_hide_pedeaqui_branding:input.hidePedeAquiBranding,p_actor_user_id:context.userId });
     if(error) throw error; return data;
   }
 
   static async configureDomain(input:{ hostname:string;storeId?:string|null }){
-    const { context }=await EntitlementService.require(PERMISSIONS.BRANDING_MANAGE,"domains.custom"); const admin=createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.BRANDING_MANAGE);
+    await EntitlementService.require(PERMISSIONS.BRANDING_MANAGE, "domains.custom", context);
+    const admin=createAdminClient();
     const { data,error }=await admin.rpc("configure_domain_entitled_internal",{ p_organization_id:context.organizationId,p_store_id:input.storeId??null,p_hostname:input.hostname.trim().toLowerCase(),p_actor_user_id:context.userId }); if(error) throw error; return data;
   }
 
   static async createGroup(input:{ key:string;name:string }){
-    const { context }=await EntitlementService.require(PERMISSIONS.SCALE_MANAGE,"scale.multiunit"); const admin=createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.SCALE_MANAGE);
+    await EntitlementService.require(PERMISSIONS.SCALE_MANAGE, "scale.multiunit", context);
+    const admin=createAdminClient();
     const { data,error }=await admin.rpc("create_franchise_group_internal",{ p_organization_id:context.organizationId,p_key:input.key,p_name:input.name,p_actor_user_id:context.userId }); if(error) throw error; return data;
   }
 
   static async assignStore(input:{ groupId:string;storeId:string }){
-    const { context }=await EntitlementService.require(PERMISSIONS.SCALE_MANAGE,"scale.multiunit"); const admin=createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.SCALE_MANAGE);
+    await EntitlementService.require(PERMISSIONS.SCALE_MANAGE, "scale.multiunit", context);
+    const admin=createAdminClient();
     const { data,error }=await admin.rpc("assign_franchise_group_store_internal",{ p_organization_id:context.organizationId,p_group_id:input.groupId,p_store_id:input.storeId,p_actor_user_id:context.userId }); if(error) throw error; return data;
   }
 
   static async installIntegration(input:{ adapterKey:string;environment:"sandbox"|"homologation"|"production";secretRef?:string|null;webhookSecretRef?:string|null }){
-    const { context }=await EntitlementService.require(PERMISSIONS.INTEGRATIONS_MANAGE,"integrations.marketplace"); const admin=createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("scale", PERMISSIONS.INTEGRATIONS_MANAGE);
+    await EntitlementService.require(PERMISSIONS.INTEGRATIONS_MANAGE, "integrations.marketplace", context);
+    const admin=createAdminClient();
     const { data,error }=await admin.rpc("install_catalog_integration_internal",{ p_organization_id:context.organizationId,p_store_id:context.storeId,p_adapter_key:input.adapterKey,p_environment:input.environment,p_secret_ref:input.secretRef??null,p_webhook_secret_ref:input.webhookSecretRef??null,p_config:{},p_actor_user_id:context.userId }); if(error) throw error; return data;
   }
 }

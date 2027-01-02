@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
+import { subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import {
   createOrderAlertAudio,
   playOrderAlertTone,
@@ -450,12 +451,12 @@ export function OrderAlertProvider({ children, storeId }: { children: ReactNode;
           }
           scheduleRefresh();
         },
-      )
-      .subscribe((next) => {
-        if (!active) return;
-        realtimeConnectedRef.current = next === "SUBSCRIBED";
-        if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) scheduleRefresh();
-      });
+      );
+    subscribeRealtimeChannel(channel, (next) => {
+      if (!active) return;
+      realtimeConnectedRef.current = next === "SUBSCRIBED";
+      if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(next)) scheduleRefresh();
+    });
 
     const refreshAfterReconnect = () => {
       realtimeConnectedRef.current = false;

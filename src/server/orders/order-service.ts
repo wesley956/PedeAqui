@@ -42,6 +42,23 @@ type OrderModifierRow = {
 };
 
 export type OrderCreationChannel = "digital_menu" | "whatsapp";
+type CheckoutConfirmationFailure = (scope: { organizationId: string; storeId: string }) => void;
+
+// These are the business rejections raised by create_order_from_checkout_internal.
+const checkoutConfirmationRejections = new Set([
+  "cart unavailable",
+  "checkout not reviewed",
+  "cart changed after review",
+  "checkout identity incomplete",
+  "checkout fulfillment incomplete",
+  "delivery not validated",
+  "checkout payment incomplete",
+  "checkout schedule expired",
+  "cart contains invalid items",
+  "cart is empty",
+  "benefits changed; review checkout again",
+  "invalid cash change",
+]);
 
 function requireStoreId(storeId: string | null) {
   if (!storeId) throw new Error("An active store is required");
@@ -93,7 +110,12 @@ export class OrderService {
     return existing ? { ...existing, accessToken: deriveOrderAccessToken(token) } : null;
   }
 
-  static async createFromCheckout(storeSlug: string, token: string, channel: OrderCreationChannel = "digital_menu") {
+  static async createFromCheckout(
+    storeSlug: string,
+    token: string,
+    channel: OrderCreationChannel = "digital_menu",
+    onConfirmationFailure?: CheckoutConfirmationFailure,
+  ) {
     const existing = await this.recoverFromCheckout(storeSlug, token);
     if (existing) return existing;
     const accessToken = deriveOrderAccessToken(token);
@@ -103,15 +125,27 @@ export class OrderService {
       throw new CheckoutError("checkout_not_ready", reviewed.review.blockers.map((item) => item.message).join(" "));
     }
 
-    const admin = createAdminClient();
-    const { data, error } = await admin.rpc("create_order_from_checkout_internal", {
-      p_store_id: reviewed.store.id,
-      p_token_hash: hashCartToken(token),
-      p_order_access_token_hash: hashOrderAccessToken(accessToken),
-      p_channel: channel,
-    });
-    if (error) throw error;
-    return { ...createResultSchema.parse(data), accessToken };
+    try {
+      const admin = createAdminClient();
+      const { data, error } = await admin.rpc("create_order_from_checkout_internal", {
+        p_store_id: reviewed.store.id,
+        p_token_hash: hashCartToken(token),
+        p_order_access_token_hash: hashOrderAccessToken(accessToken),
+        p_channel: channel,
+      });
+      if (error) throw error;
+      return { ...createResultSchema.parse(data), accessToken };
+    } catch (error) {
+      const rejected =
+        error !== null && typeof error === "object" &&
+        "code" in error && error.code === "P0001" &&
+        "message" in error && typeof error.message === "string" &&
+        checkoutConfirmationRejections.has(error.message);
+      if (!rejected) {
+        onConfirmationFailure?.({ organizationId: reviewed.store.organization_id, storeId: reviewed.store.id });
+      }
+      throw error;
+    }
   }
 
   static async list() {

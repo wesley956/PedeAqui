@@ -1,0 +1,52 @@
+.field {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.field > span {
+  color: var(--text-secondary);
+  font-size: var(--font-size-support);
+  font-weight: var(--font-weight-semibold);
+}
+
+.field > :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.paired,
+.itemRow {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.paired { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+.itemRow {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 7rem) minmax(0, 8rem);
+  align-items: end;
+}
+
+.itemRow > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .paired, .itemRow { grid-template-columns: minmax(0, 1fr); }
+}
+
+.disclosure > summary {
+  min-height: var(--control-height-md);
+  padding-block: var(--space-2);
+  font-weight: var(--font-weight-bold);
+  cursor: pointer;
+}
+
+.disclosure > summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.disclosureBody { margin-top: var(--space-2); }

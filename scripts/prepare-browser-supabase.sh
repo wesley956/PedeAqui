@@ -17,7 +17,7 @@ contents = config.read_text()
 settings = {
     "auth": {
         "site_url": '"http://127.0.0.1:3000"',
-        "additional_redirect_urls": '["http://127.0.0.1:3000/**"]',
+        "additional_redirect_urls": '["http://127.0.0.1:3000/**", "https://127.0.0.1:3443/**"]',
     },
     "auth.email": {"enable_confirmations": "true"},
 }
@@ -40,6 +40,10 @@ if ! supabase start --workdir "$fixture_root" -x studio,imgproxy,edge-runtime,lo
 fi
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -c 'create extension if not exists pg_cron with schema extensions' >/dev/null
 while IFS= read -r schema_name; do
+  if [[ "$schema_name" == 223_conversation_customer_attention.sql ]]; then
+    # Install the message paginator before the canonical file updates the inbox paginator.
+    psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260916150000_wpp04_inbox_pagination.sql" >/dev/null
+  fi
   echo "BROWSER_SCHEMA_APPLY=$schema_name"
   psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/sql/$schema_name" >/dev/null
 done < <(find "$project_root/supabase/sql" -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | LC_ALL=C sort -t_ -k1,1n -k2,2)
@@ -51,6 +55,22 @@ psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/2
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260915155500_int11_order_creation_channel.sql" >/dev/null
 # Manual dispatch runs as service_role and calls the private module resolver.
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/20260903013000_manual_delivery_private_execution_grant.sql" >/dev/null
+# Replay the public attachment schema used when rendering conversation messages.
+python3 - "$project_root/supabase/migrations/20260917224308_wpp10_conversation_media.sql" <<'PY' | psql "$fixture_db" -X -v ON_ERROR_STOP=1 >/dev/null
+import pathlib, sys
+source = pathlib.Path(sys.argv[1]).read_text()
+marker = "create unique index if not exists messages_scope_id_unique"
+if source.count(marker) != 1:
+    raise SystemExit("WPP10 public schema marker unavailable")
+print(marker + source.split(marker, 1)[1])
+PY
+# Replay the promotion table, campaign schema and public projection in dependency order.
+for promotion_migration in \
+  20260910162000_scheduled_product_promotions.sql \
+  20260911180613_promotion_campaigns_v2.sql \
+  20260924064200_saas_06_private_promotion_schedule_rpc.sql; do
+  psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/migrations/$promotion_migration" >/dev/null
+done
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_public_fixture.sql" >/dev/null
 psql "$fixture_db" -X -v ON_ERROR_STOP=1 -f "$project_root/supabase/tests/browser_subscription_activation.sql" >/dev/null
 # Notify PostgREST after replaying the schema through SQL rather than the CLI.

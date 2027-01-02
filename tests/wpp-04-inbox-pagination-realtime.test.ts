@@ -56,7 +56,7 @@ describe("WPP-04 Inbox pagination/realtime", () => {
     expect(route).toContain("InboxIntelligenceService.loadMessagePage");
     expect(route).toContain("if (before && after)");
     expect(route).toContain('"Cache-Control": "no-store"');
-    expect(service).toContain("authorize(PERMISSIONS.CONVERSATIONS_VIEW)");
+    expect(service).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW)');
     expect(service).toContain("await scopedConversation(conversationId, context.organizationId, storeId)");
   });
 

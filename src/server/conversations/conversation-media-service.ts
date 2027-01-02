@@ -1,8 +1,8 @@
 import "server-only";
 
 import { createAdminClient } from "@/lib/supabase/admin";
-import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import {
   CONVERSATION_MEDIA_BUCKET,
   ConversationMediaValidationError,
@@ -158,7 +158,7 @@ export class ConversationMediaService {
   }
 
   static async signedUrl(conversationId: string, mediaId: string, download: boolean) {
-    const context = await authorize(PERMISSIONS.CONVERSATIONS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW);
     if (!context.storeId) throw new Error("Selecione uma unidade para acessar Conversas.");
     const admin = createAdminClient();
     const { data, error } = await admin.from("message_media")

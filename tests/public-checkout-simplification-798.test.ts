@@ -71,8 +71,8 @@ describe("PA-PUBLIC-UX-011 / #798 checkout simplification", () => {
 
   it("hides growth benefits when the module is unavailable and guards the actions server-side", () => {
     expect(page).toContain("benefits={growthEnabled && benefits ? {");
-    expect(checkoutService).toContain('StoreModuleStateService.isEnabled(cartResult.store.organization_id, cartResult.store.id, "growth")');
-    expect(benefitActions).toContain('StoreModuleStateService.isEnabled(');
+    expect(checkoutService).toContain('StoreModuleStateService.isAvailableUnderPlan(cartResult.store.organization_id, cartResult.store.id, "growth")');
+    expect(benefitActions).toContain('StoreModuleStateService.isAvailableUnderPlan(');
     expect(benefitActions).toContain('"growth"');
     expect(benefitActions).toContain("benefit_unavailable");
   });

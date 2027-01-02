@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import type { RealtimeChannel } from "@supabase/supabase-js";
+import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { applyOperationalRowEvent } from "@/features/operations/use-operational-realtime";
+import { subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { safeProductMetadata } from "@/server/product-experience/contracts";
 
 type Row = { id: string; created_at: string; order_status: string; value: number };
@@ -20,6 +22,15 @@ describe("realtime operacional resiliente", () => {
     expect(applyOperationalRowEvent([row("a", 1)], "UPDATE", row("a", 2, "completed"), active)).toEqual([]);
   });
 
+  it("ativa o caminho degradado quando o navegador recusa o WebSocket antes de assinar", () => {
+    const browserError = new Error("WebSocket not available: The operation is insecure.");
+    const subscribe = vi.fn(() => { throw browserError; });
+    const onStatus = vi.fn();
+    subscribeRealtimeChannel({ subscribe } as unknown as RealtimeChannel, onStatus);
+    expect(onStatus).toHaveBeenCalledOnce();
+    expect(onStatus).toHaveBeenCalledWith("CHANNEL_ERROR", browserError);
+  });
+
   it("possui reconciliação periódica, fallback e estados visíveis", () => {
     const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
     expect(hook).toContain("reconcileEveryMs = 60_000");
@@ -37,7 +48,6 @@ describe("realtime operacional resiliente", () => {
     expect(kitchen).toContain("resolveKitchenRealtimeOrderAction");
     expect(kitchen).toContain("key={order.id}");
   });
-
   it("ignora callbacks do canal descartado e preserva o contexto categorizado de conexão", () => {
     const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
     expect(hook).toMatch(/disposed = true;[\s\S]*removeChannel\(channel\)/);
@@ -48,5 +58,15 @@ describe("realtime operacional resiliente", () => {
     expect(safeProductMetadata("px.realtime.connection", {
       reason: "timed_out", browser_online: true, visibility: "hidden", error_message: "raw provider error",
     })).toEqual({ reason: "timed_out", browser_online: true, visibility: "hidden" });
+  });
+
+  it("preserva o helper de assinatura e inicia cada canal em connecting", () => {
+    const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
+    expect(hook).toContain('subscribeRealtimeChannel(channel, (next) =>');
+    expect(hook).toContain('statusRef.current = "connecting"');
+    expect(hook).toContain('setStatus("connecting")');
+    expect(hook).toContain('if (!disposed && navigator.onLine) router.refresh()');
+    expect(hook).toContain('if (statusRef.current === "connected") reconcile()');
+    expect(hook).toContain('if (statusRef.current !== "connected") reconcile()');
   });
 });

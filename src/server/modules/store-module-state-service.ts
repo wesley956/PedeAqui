@@ -10,14 +10,14 @@ import {
 } from "@/modules/module-catalog";
 
 export class StoreModuleStateService {
-  static async isEnabledForPublicUse(organizationId: string, storeId: string, moduleKey: ModuleKey) {
+  static async isAvailableUnderPlan(organizationId: string, storeId: string, moduleKey: ModuleKey) {
     if (!await this.isEnabled(organizationId, storeId, moduleKey)) return false;
 
     const admin = createAdminClient();
     const { data: subscriptions, error: subscriptionError } = await admin
       .from("organization_subscriptions").select("id").eq("organization_id", organizationId).limit(1);
     if (subscriptionError) throw subscriptionError;
-    // Keep existing public surfaces available for legacy organizations without a commercial contract.
+    // Keep existing modules available for legacy organizations without a commercial contract.
     if (!subscriptions?.length) return true;
 
     const { data, error } = await admin.rpc("organization_entitlement_internal", {

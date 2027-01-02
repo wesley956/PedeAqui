@@ -75,7 +75,7 @@ describe("express checkout UI", () => {
     expect(form).toContain("props.benefits.loyaltyEnabled ?");
     expect(page).toContain("growthEnabled && benefits");
     expect(expressActions).toContain("await applyCheckoutBenefitsAction(formData)");
-    expect(service).toContain('StoreModuleStateService.isEnabled(cartResult.store.organization_id, cartResult.store.id, "growth")');
+    expect(service).toContain('StoreModuleStateService.isAvailableUnderPlan(cartResult.store.organization_id, cartResult.store.id, "growth")');
   });
 
   it("lets the customer change item quantities without leaving the checkout", () => {

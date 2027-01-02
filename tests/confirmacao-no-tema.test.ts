@@ -9,7 +9,8 @@ describe("ações de excluir", () => {
     expect(button).not.toContain("window.confirm");
     expect(button).toContain('tone = "secondary"');
     expect(button).toContain('<Button type="button" tone="danger" onClick={confirm}>');
-    expect(button).toContain("button?.form?.requestSubmit(button);");
+    expect(button).toContain('<Button type="button" tone={tone}');
+    expect(button).toMatch(/function confirm\(\)\s*\{[^}]*requestSubmit\(\)/);
   });
 
   it("não deixam botões vermelhos soltos na linha", () => {

@@ -29,7 +29,7 @@ export class PublicDiningService {
       .select("id, organization_id, store_id, qr_enabled, status")
       .eq("public_code", code).eq("qr_enabled", true).eq("status", "occupied").maybeSingle();
     if (tableError) throw tableError;
-    if (!table || !await StoreModuleStateService.isEnabledForPublicUse(table.organization_id, table.store_id, "dining")) return null;
+    if (!table || !await StoreModuleStateService.isAvailableUnderPlan(table.organization_id, table.store_id, "dining")) return null;
     const { data: tab, error: tabError } = await admin.from("tabs").select("id")
       .eq("organization_id", table.organization_id).eq("store_id", table.store_id).eq("table_id", table.id)
       .eq("status", "open").order("opened_at", { ascending: false }).limit(1).maybeSingle();
@@ -47,7 +47,7 @@ export class PublicDiningService {
       .select("id, organization_id, store_id, qr_enabled, status")
       .eq("public_code", code).eq("qr_enabled", true).eq("status", "occupied").maybeSingle();
     if (tableError) throw tableError;
-    if (!table || !await StoreModuleStateService.isEnabledForPublicUse(table.organization_id, table.store_id, "dining")) {
+    if (!table || !await StoreModuleStateService.isAvailableUnderPlan(table.organization_id, table.store_id, "dining")) {
       throw new Error("Mesa QR indisponível");
     }
     const { data: store, error: storeError } = await admin.from("stores").select("status")

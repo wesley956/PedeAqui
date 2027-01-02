@@ -3,7 +3,7 @@
 import { startTransition, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import { trackProductExperience } from "@/lib/product-experience/client";
 
 export type OperationalRealtimeStatus = "connecting" | "connected" | "degraded";
@@ -64,6 +64,8 @@ export function useOperationalRealtime<T extends RealtimeRow>({
     if (!scope) return;
     let disposed = false;
     let statusChangedAt = performance.now();
+    statusRef.current = "connecting";
+    setStatus("connecting");
     const supabase = createClient();
     const updateStatus = (
       next: OperationalRealtimeStatus,
@@ -73,7 +75,7 @@ export function useOperationalRealtime<T extends RealtimeRow>({
       const previous = statusRef.current;
       if (previous === next) return;
       const now = performance.now();
-      const durationMs = previous === "connected" ? null : Math.min(86_400_000, Math.round(now - statusChangedAt));
+      const durationMs = previous === "connected" ? null : Math.min(86_400_000, Math.max(0, Math.round(now - statusChangedAt)));
       statusChangedAt = now;
       statusRef.current = next;
       setStatus(next);
@@ -117,16 +119,16 @@ export function useOperationalRealtime<T extends RealtimeRow>({
           return;
         }
         apply({ eventType: payload.eventType, row, committedAt: payload.commit_timestamp });
-      })
-      .subscribe((next) => {
-        switch (next) {
-          case "SUBSCRIBED": updateStatus("connected", "subscribed"); break;
-          case "CHANNEL_ERROR": updateStatus("degraded", "channel_error"); break;
-          case "TIMED_OUT": updateStatus("degraded", "timed_out"); break;
-          case "CLOSED": updateStatus("degraded", "closed"); break;
-        }
       });
-    const reconcile = () => { if (navigator.onLine) router.refresh(); };
+    subscribeRealtimeChannel(channel, (next) => {
+      switch (next) {
+        case "SUBSCRIBED": updateStatus("connected", "subscribed"); break;
+        case "CHANNEL_ERROR": updateStatus("degraded", "channel_error"); break;
+        case "TIMED_OUT": updateStatus("degraded", "timed_out"); break;
+        case "CLOSED": updateStatus("degraded", "closed"); break;
+      }
+    });
+    const reconcile = () => { if (!disposed && navigator.onLine) router.refresh(); };
     const regularTimer = window.setInterval(() => {
       if (statusRef.current === "connected") reconcile();
     }, reconcileEveryMs);

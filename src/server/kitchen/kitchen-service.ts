@@ -4,6 +4,8 @@ import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize } from "@/server/access/authorize";
 import { PERMISSIONS } from "@/server/access/permissions";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
+import { StoreModuleStateService } from "@/server/modules/store-module-state-service";
 import { sanitizeExternalOrderPresentation } from "@/features/orders/external-order-presentation";
 import type {
   KitchenOrder,
@@ -63,7 +65,7 @@ function externalPresentation(row: ExternalRow | null | undefined) {
 export class KitchenService {
   static async snapshot() {
     const snapshotAt = Date.now();
-    const context = await authorize(PERMISSIONS.ORDERS_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("production", PERMISSIONS.ORDERS_VIEW);
     const storeId = requireStoreId(context.storeId);
     const admin = createAdminClient();
 
@@ -197,6 +199,7 @@ export class KitchenService {
     const id = z.string().uuid().parse(orderId);
     const context = await authorize(PERMISSIONS.ORDERS_VIEW);
     const storeId = requireStoreId(context.storeId);
+    if (!await StoreModuleStateService.isAvailableUnderPlan(context.organizationId, storeId, "production")) return null;
     const admin = createAdminClient();
     const orderResult = await admin.from("orders")
       .select("id, display_number, customer_name_snapshot, channel, fulfillment_type, production_status, confirmed_at, scheduled_for, created_at")

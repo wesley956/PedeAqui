@@ -4,6 +4,7 @@ import { cashMovementLabels, type CashMovementType } from "@/features/cash/model
 import { DEFAULT_STORE_TIMEZONE, formatStoreDateTime } from "@/lib/store-date-time";
 import styles from "@/features/cash/cash.module.css";
 import { CashService } from "@/server/cash/cash-service";
+import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 import { PageHeader } from "@/components/ui/page-header";
 
 function money(value: unknown) {
@@ -27,8 +28,8 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
   return <section className={styles.page}>
     <PageHeader title="Caixa" description="Abra o turno, acompanhe o saldo e registre entradas ou saídas quando precisar." actions={abilities.manage ? <Link href="/configuracoes/caixa" className={styles.secondary}>Configurar caixas</Link> : null} />
 
-    {notice.ok ? <div className={styles.notice} data-tone="success">{notice.ok}</div> : null}
-    {notice.error ? <div className={styles.notice} data-tone="danger">{notice.error}</div> : null}
+    {notice.ok ? <div role="status" className={styles.notice} data-tone="success">{notice.ok}</div> : null}
+    {notice.error ? <div role="alert" className={styles.notice} data-tone="danger">{notice.error}</div> : null}
 
     {currentSession ? <>
       <div className={styles.statusBar} aria-label="Resumo do turno de caixa">
@@ -44,8 +45,8 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
         {abilities.supply ? <article className={styles.panel}>
           <div className={styles.panelHeader}><h2>Adicionar dinheiro</h2><p>Registre um valor que entrou manualmente no caixa.</p></div>
           <form action={cashMovementAction.bind(null, "supply", currentSession.id)} className={styles.form}>
-            <input className={styles.input} name="amount" required inputMode="decimal" placeholder="Valor, ex.: 100,00" />
-            <input className={styles.input} name="reason" required minLength={3} maxLength={500} placeholder="Motivo da entrada" />
+            <label className={styles.field}><span>Valor da entrada</span><input className={styles.input} name="amount" required inputMode="decimal" placeholder="Ex.: 100,00" /></label>
+            <label className={styles.field}><span>Motivo da entrada</span><input className={styles.input} name="reason" required minLength={3} maxLength={500} /></label>
             <button className={styles.primary} type="submit">Registrar entrada</button>
           </form>
         </article> : null}
@@ -53,8 +54,8 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
         {abilities.withdraw ? <article className={styles.panel}>
           <div className={styles.panelHeader}><h2>Retirar dinheiro</h2><p>Registre uma sangria. O PedeAqui impede retirada acima do saldo permitido.</p></div>
           <form action={cashMovementAction.bind(null, "withdrawal", currentSession.id)} className={styles.form}>
-            <input className={styles.input} name="amount" required inputMode="decimal" placeholder="Valor, ex.: 200,00" />
-            <input className={styles.input} name="reason" required minLength={3} maxLength={500} placeholder="Motivo da retirada" />
+            <label className={styles.field}><span>Valor da retirada</span><input className={styles.input} name="amount" required inputMode="decimal" placeholder="Ex.: 200,00" /></label>
+            <label className={styles.field}><span>Motivo da retirada</span><input className={styles.input} name="reason" required minLength={3} maxLength={500} /></label>
             <button className={styles.danger} type="submit">Registrar retirada</button>
           </form>
         </article> : null}
@@ -62,9 +63,9 @@ export default async function CashPage({ searchParams }: { searchParams: Promise
         {abilities.close ? <article className={styles.panel}>
           <div className={styles.panelHeader}><h2>Fechar e conferir</h2><p>Informe quanto há fisicamente no caixa. O PedeAqui calcula a diferença automaticamente.</p></div>
           <form action={closeCashSessionAction.bind(null, currentSession.id)} className={styles.form}>
-            <input className={styles.input} name="countedCash" required inputMode="decimal" placeholder="Dinheiro contado" />
-            <input className={styles.input} name="note" maxLength={500} placeholder="Observação opcional" />
-            <button className={styles.danger} type="submit">Conferir e fechar turno</button>
+            <label className={styles.field}><span>Dinheiro contado</span><input className={styles.input} name="countedCash" required inputMode="decimal" /></label>
+            <label className={styles.field}><span>Observação (opcional)</span><input className={styles.input} name="note" maxLength={500} /></label>
+            <ConfirmSubmitButton size="md" confirmation="Confira o dinheiro contado antes de encerrar o turno." confirmLabel="Confirmar fechamento">Conferir e fechar turno</ConfirmSubmitButton>
           </form>
         </article> : null}
       </div>
