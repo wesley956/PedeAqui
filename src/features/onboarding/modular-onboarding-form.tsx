@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { bootstrapOrganizationAction } from "@/features/onboarding/actions";
+import { useHydrated } from "@/lib/use-hydrated";
 import { BUSINESS_TYPES, type BusinessType } from "@/modules/module-catalog";
 import { businessVocabulary } from "@/modules/business-vocabulary";
 
@@ -20,6 +21,7 @@ function money(cents: number) {
 }
 
 export function ModularOnboardingForm({ plans, initialPlanKey, trialDays }: { plans: PlanOption[]; initialPlanKey?: string; trialDays: number }) {
+  const hydrated = useHydrated();
   const [step, setStep] = useState(0);
   const [organizationName, setOrganizationName] = useState("");
   const [storeName, setStoreName] = useState("");
@@ -36,7 +38,13 @@ export function ModularOnboardingForm({ plans, initialPlanKey, trialDays }: { pl
       <input type="hidden" name="planKey" value={planKey} />
       <div className="muted" aria-live="polite">Etapa {step + 1} de 5</div>
 
-      {step === 0 ? <div style={{ display: "grid", gap: 12 }}><h2 style={{ margin: 0 }}>Como se chama sua empresa?</h2><Input label="Nome da empresa" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} required maxLength={120} /></div> : null}
+      {step === 0 ? (
+        <div style={{ display: "grid", gap: 12 }}>
+          <h2 style={{ margin: 0 }}>Como se chama sua empresa?</h2>
+          <Input id="onboarding-company-name" label="Nome da empresa" value={organizationName} onChange={(e) => setOrganizationName(e.target.value)} disabled={!hydrated} required maxLength={120} />
+          {!hydrated ? <p className="muted" role="status">Carregando formulário…</p> : null}
+        </div>
+      ) : null}
       {step === 1 ? <div style={{ display: "grid", gap: 12 }}><h2 style={{ margin: 0 }}>Qual é o nome da primeira unidade?</h2><Input label="Nome da unidade" value={storeName} onChange={(e) => setStoreName(e.target.value)} required maxLength={120} /></div> : null}
       {step === 2 ? <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 12 }}><legend><h2 style={{ margin: 0 }}>Qual é o seu tipo de negócio?</h2></legend>{BUSINESS_TYPES.map((type) => { const copy = businessVocabulary(type); return <label key={type} className="card" style={{ padding: 16, display: "grid", gap: 4, cursor: "pointer" }}><span><input type="radio" checked={businessType === type} onChange={() => setBusinessType(type)} /> <strong>{copy.businessLabel}</strong></span><span className="muted">{businessDescription[type]}</span></label>; })}</fieldset> : null}
       {step === 3 ? <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: 12 }}><legend><h2 style={{ margin: 0 }}>Confirme seu plano</h2></legend>{plans.map((plan) => <label key={plan.key} className="card" style={{ padding: 16, display: "grid", gap: 4, cursor: "pointer" }}><span><input type="radio" checked={planKey === plan.key} onChange={() => setPlanKey(plan.key)} /> <strong>{plan.name}</strong></span><span className="muted">{money(plan.monthlyPriceCents)}/mês após {trialDays} dias grátis.</span></label>)}</fieldset> : null}

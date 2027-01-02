@@ -155,7 +155,6 @@ export async function requestModuleActivationAction(formData: FormData) {
     current_addons_price_cents: currentAddons,
     proposed_base_price_cents: basePrice,
     proposed_addons_price_cents: currentAddons + price,
-    proposed_total_price_cents: basePrice + currentAddons + price,
     currency: subscription.price_currency ?? "BRL",
     effective_at: new Date().toISOString(),
     reason: `Solicitação de ativação do módulo ${feature.name} pelo cliente.`,

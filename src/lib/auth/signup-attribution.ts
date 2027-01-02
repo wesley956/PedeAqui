@@ -1,6 +1,7 @@
 const campaignKeys = ["utm_source", "utm_medium", "utm_campaign"] as const;
 type CampaignKey = typeof campaignKeys[number];
 export type SignupAttribution = Partial<Record<CampaignKey, string>>;
+export type SignupAttributionQuery = Partial<Record<CampaignKey, string | string[]>>;
 
 export function readSignupAttribution(input: Partial<Record<CampaignKey, unknown>> | FormData): SignupAttribution {
   const result: SignupAttribution = {};

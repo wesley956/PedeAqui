@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createElement } from "react";
+import { jsx } from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Button } from "@/components/ui/button";
+import { ConfirmSubmitButton } from "@/components/ui/confirm-submit-button";
 
 const root = process.cwd();
 const css = fs.readFileSync(path.join(root, "src/components/ui/button.module.css"), "utf8");
@@ -14,6 +16,16 @@ describe("PedeAqui Button system", () => {
     expect(markup).toContain('data-tone="primary"');
     expect(markup).toContain('data-size="md"');
     expect(markup).not.toContain("disabled");
+  });
+
+  it("renders an inactive confirmation trigger until the client is ready", () => {
+    const markup = renderToStaticMarkup(createElement("form", null, jsx(ConfirmSubmitButton, {
+      confirmation: "Confirme o fechamento do turno.",
+      children: "Fechar turno",
+    })));
+    const trigger = markup.match(/<button\b[^>]*>Fechar turno<\/button>/)?.[0];
+    expect(trigger).toContain('type="button"');
+    expect(trigger).toContain('disabled=""');
   });
 
   it("supports secondary, ghost and danger variants", () => {

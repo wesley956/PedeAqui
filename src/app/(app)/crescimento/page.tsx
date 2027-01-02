@@ -44,9 +44,13 @@ function segmentSummary(value: unknown) {
   return labels.length > 0 ? labels.join(" · ") : "Público personalizado";
 }
 
+const activeCampaignStatuses = new Set(["scheduled", "queued", "running", "sending"]);
+function isActiveCampaign(campaign: { status: string; paused_at?: string | null }) {
+  return !campaign.paused_at && activeCampaignStatuses.has(campaign.status);
+}
 const campaignStatusLabels: Record<string, string> = {
-  draft: "Rascunho", prepared: "Público preparado", queued: "Agendada", running: "Em andamento",
-  sending: "Em envio", completed: "Finalizada", canceled: "Cancelada", failed: "Precisa de atenção",
+  draft: "Rascunho", prepared: "Público preparado", scheduled: "Agendada", queued: "Na fila", running: "Em andamento",
+  sending: "Em envio", completed: "Finalizada", canceled: "Cancelada", failed: "Precisa de atenção", partially_failed: "Concluída com falhas",
 };
 const triggerLabels: Record<string, string> = { "order.completed": "Pedido concluído", "customer.inactive": "Cliente inativo", "customer.birthday": "Aniversário" };
 const actionLabels: Record<string, string> = { bonus_cashback: "Cashback bônus", bonus_points: "Pontos bônus", campaign: "Adicionar à campanha" };
@@ -64,11 +68,11 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
   const activeCoupons = data.coupons.filter((item) => item.active).length;
   const activeSegments = data.segments.filter((item) => item.active).length;
   const activeAutomations = data.automationRules.filter((item) => item.active).length;
-  const activeCampaigns = data.campaigns.filter((item) => !["completed", "canceled"].includes(item.status)).length;
+  const activeCampaigns = data.campaigns.filter(isActiveCampaign).length;
 
   return (
     <main className={styles.root}>
-      <PageHeader title="Faça seus clientes voltarem" description="Organize fidelidade, cupons, grupos de clientes e campanhas em um só lugar, com foco no que ajuda o restaurante a gerar novas compras." />
+      <PageHeader title="Faça seus clientes voltarem" description="Gerencie fidelidade, cupons e campanhas para incentivar novas compras." />
 
       {query.criado && createdLabels[query.criado] ? <p className={styles.success} role="status">{createdLabels[query.criado]}</p> : null}
 
@@ -90,7 +94,7 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
         <Metric label="Cupons ativos" value={String(activeCoupons)} />
         <Metric label="Clientes com saldo" value={String(data.balances.length)} />
         <Metric label="Grupos ativos" value={String(activeSegments)} />
-        <Metric label="Campanhas ativas" value={String(activeCampaigns)} />
+        <Metric label="Campanhas agendadas ou em execução" value={String(activeCampaigns)} />
         <Metric label="Automações ativas" value={String(activeAutomations)} />
       </section>
 
@@ -103,11 +107,16 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
           <article className={styles.summaryCard}><span className={styles.status} data-active={Boolean(settings?.cashback_enabled)}>Cashback {settings?.cashback_enabled ? "ativo" : "desativado"}</span><strong>{settings?.cashback_enabled ? `${percent(settings.cashback_rate_bps)}% por compra` : "Configure quando quiser"}</strong><small>{Number(settings?.cashback_min_order_cents ?? 0) > 0 ? `A partir de ${money(settings?.cashback_min_order_cents)}` : "Sem pedido mínimo configurado"}</small></article>
           <article className={styles.summaryCard}><span className={styles.status} data-active={Boolean(settings?.loyalty_enabled)}>Pontos {settings?.loyalty_enabled ? "ativos" : "desativados"}</span><strong>{settings?.loyalty_enabled ? `1 ponto a cada ${money(settings?.loyalty_spend_cents_per_point ?? 100)}` : "Configure quando quiser"}</strong><small>{settings?.loyalty_enabled ? `Cada ponto vale ${money(settings?.loyalty_redeem_cents_per_point ?? 1)} no resgate` : "Uma alternativa simples para premiar frequência"}</small></article>
         </div>
-        <details className={styles.details}><summary>Editar regras de fidelidade</summary><form action={saveGrowthSettingsAction} className={styles.detailsBody}><div className={styles.formGrid}>
-          <label className={styles.label}><span><input type="checkbox" name="cashbackEnabled" defaultChecked={Boolean(settings?.cashback_enabled)} /> Cashback ativo</span><input className={styles.field} name="cashbackRate" inputMode="decimal" defaultValue={percent(settings?.cashback_rate_bps)} placeholder="% por compra" /></label>
+        <details className={styles.details}><summary>Editar regras de fidelidade</summary><form action={saveGrowthSettingsAction} className={styles.detailsBody}>
+        <div className={styles.checks}>
+          <label><input type="checkbox" name="cashbackEnabled" defaultChecked={Boolean(settings?.cashback_enabled)} /> Ativar cashback</label>
+          <label><input type="checkbox" name="loyaltyEnabled" defaultChecked={Boolean(settings?.loyalty_enabled)} /> Ativar pontos</label>
+        </div>
+        <div className={styles.formGrid}>
+          <label className={styles.label}>Percentual de cashback por compra<input className={styles.field} name="cashbackRate" inputMode="decimal" defaultValue={percent(settings?.cashback_rate_bps)} /></label>
           <label className={styles.label}>Pedido mínimo para cashback<input className={styles.field} name="cashbackMinOrder" inputMode="decimal" defaultValue={(Number(settings?.cashback_min_order_cents ?? 0) / 100).toFixed(2).replace(".", ",")} /></label>
           <label className={styles.label}>Validade do cashback (dias)<input className={styles.field} name="cashbackExpiryDays" type="number" min={1} max={3650} defaultValue={settings?.cashback_expiry_days ?? ""} /></label>
-          <label className={styles.label}><span><input type="checkbox" name="loyaltyEnabled" defaultChecked={Boolean(settings?.loyalty_enabled)} /> Pontos ativos</span><input className={styles.field} name="loyaltySpendPerPoint" inputMode="decimal" defaultValue={(Number(settings?.loyalty_spend_cents_per_point ?? 100) / 100).toFixed(2).replace(".", ",")} placeholder="R$ por ponto" /></label>
+          <label className={styles.label}>Valor da compra por ponto<input className={styles.field} name="loyaltySpendPerPoint" inputMode="decimal" defaultValue={(Number(settings?.loyalty_spend_cents_per_point ?? 100) / 100).toFixed(2).replace(".", ",")} /></label>
           <label className={styles.label}>Valor do ponto no resgate<input className={styles.field} name="loyaltyRedeemPerPoint" inputMode="decimal" defaultValue={(Number(settings?.loyalty_redeem_cents_per_point ?? 1) / 100).toFixed(2).replace(".", ",")} /></label>
         </div><div><button className={styles.primary} type="submit">Salvar regras</button></div></form></details>
       </section> : null}
@@ -129,9 +138,9 @@ export default async function GrowthPage({ searchParams }: { searchParams: Promi
       </section> : null}
 
       {tab === "campanhas" ? <section id="campanhas" className={styles.section}>
-        <div className={styles.sectionHeader}><div><h2>Campanhas</h2><p>Prepare ações para todos os clientes ou para um grupo específico.</p></div><span className={styles.status} data-active="true">{activeCampaigns} em andamento</span></div>
+        <div className={styles.sectionHeader}><div><h2>Campanhas</h2><p>Prepare ações para todos os clientes ou para um grupo específico.</p></div><span className={styles.status} data-active={activeCampaigns > 0}>{activeCampaigns} {activeCampaigns === 1 ? "agendada ou em execução" : "agendadas ou em execução"}</span></div>
         <details className={styles.details}><summary>Criar campanha</summary><form action={createCampaignAction} className={styles.detailsBody}><input type="hidden" name="channel" value="internal" /><div className={styles.formGrid}><label className={styles.label}>Nome<input className={styles.field} name="name" required /></label><label className={styles.label}>Objetivo<input className={styles.field} name="objective" /></label><label className={styles.label}>Público<select className={styles.field} name="segmentId"><option value="">Todos os clientes</option>{data.segments.filter((item) => item.active).map((segment) => <option key={segment.id} value={segment.id}>{segment.name}</option>)}</select></label></div><label className={styles.label}>Conteúdo<textarea className={`${styles.field} ${styles.textarea}`} name="content" maxLength={4000} /></label><div><button className={styles.primary} type="submit">Criar campanha</button></div></form></details>
-        <div className={styles.list}>{data.campaigns.map((campaign) => <article key={campaign.id} className={styles.item}><div className={styles.itemMain}><div className={styles.itemTitle}><strong>{campaign.name}</strong><span className={styles.status} data-active={!['completed','canceled'].includes(campaign.status)}>{campaignStatusLabels[campaign.status] ?? "Em preparação"}</span></div><span className={styles.itemMeta}>{campaign.objective || "Sem objetivo informado"} · criada em {dateTime(campaign.created_at)}</span></div>{!(["completed", "canceled"] as string[]).includes(campaign.status) ? <form action={prepareCampaignAction}><input type="hidden" name="campaignId" value={campaign.id} /><button className={styles.secondary} type="submit">Preparar público</button></form> : null}</article>)}{data.campaigns.length === 0 ? <div className={styles.empty}>Nenhuma campanha criada ainda.</div> : null}</div>
+        <div className={styles.list}>{data.campaigns.map((campaign) => <article key={campaign.id} className={styles.item}><div className={styles.itemMain}><div className={styles.itemTitle}><strong>{campaign.name}</strong><span className={styles.status} data-active={isActiveCampaign(campaign)}>{campaign.paused_at ? "Pausada" : campaignStatusLabels[campaign.status] ?? "Em preparação"}</span></div><span className={styles.itemMeta}>{campaign.objective || "Sem objetivo informado"} · criada em {dateTime(campaign.created_at)}</span></div>{!(["completed", "canceled"] as string[]).includes(campaign.status) ? <form action={prepareCampaignAction}><input type="hidden" name="campaignId" value={campaign.id} /><button className={styles.secondary} type="submit">Preparar público</button></form> : null}</article>)}{data.campaigns.length === 0 ? <div className={styles.empty}>Nenhuma campanha criada ainda.</div> : null}</div>
       </section> : null}
 
       {tab === "automacoes" ? <section id="automacoes" className={styles.section}>
