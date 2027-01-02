@@ -65,7 +65,12 @@ export function useOperationalRealtime<T extends RealtimeRow>({
     let disposed = false;
     let statusChangedAt = performance.now();
     statusRef.current = "connecting";
-    setStatus("connecting");
+    // Sincroniza o estado React de forma assíncrona (evita setState síncrono no effect) e
+    // só se o canal continua ativo e nenhum callback real já alterou o status.
+    queueMicrotask(() => {
+      if (disposed || statusRef.current !== "connecting") return;
+      setStatus("connecting");
+    });
     const supabase = createClient();
     const updateStatus = (
       next: OperationalRealtimeStatus,

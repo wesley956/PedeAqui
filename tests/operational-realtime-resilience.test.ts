@@ -64,7 +64,8 @@ describe("realtime operacional resiliente", () => {
     const hook = readFileSync("src/features/operations/use-operational-realtime.tsx", "utf8");
     expect(hook).toContain('subscribeRealtimeChannel(channel, (next) =>');
     expect(hook).toContain('statusRef.current = "connecting"');
-    expect(hook).toContain('setStatus("connecting")');
+    expect(hook).toMatch(/queueMicrotask\(\(\) => \{\s*if \(disposed \|\| statusRef\.current !== "connecting"\) return;\s*setStatus\("connecting"\);\s*\}\);/);
+    expect(hook).not.toMatch(/statusRef\.current = "connecting";\s*setStatus\("connecting"\)/);
     expect(hook).toContain('if (!disposed && navigator.onLine) router.refresh()');
     expect(hook).toContain('if (statusRef.current === "connected") reconcile()');
     expect(hook).toContain('if (statusRef.current !== "connected") reconcile()');
