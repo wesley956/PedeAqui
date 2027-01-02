@@ -8,7 +8,7 @@ const hub = readFileSync(join(process.cwd(), "src/app/(app)/configuracoes/page.t
 
 describe("dining overview", () => {
   it("keeps the operational surface focused on table status and active tabs", () => {
-    for (const text of ["livres", "em atendimento", "aguardando fechamento", "due_cents", "occupiedMinutes"]) expect(overview).toContain(text);
+    for (const text of ["livres", "em atendimento", "aguardando fechamento", "due_cents", "formatOccupiedDuration"]) expect(overview).toContain(text);
     expect(overview).not.toContain("createDiningTableAction");
   });
 
@@ -22,6 +22,8 @@ describe("dining overview", () => {
   it("communicates bill requested from the authoritative tab status", () => {
     expect(overview).toContain('tab?.status === "settling"');
     expect(overview).toContain("Conta solicitada");
+    expect(overview).toContain('!table.tab && table.status === "available"');
+    expect(overview).toContain("active.length - settling.length");
   });
 
   it("does not expose table ids as primary copy", () => {

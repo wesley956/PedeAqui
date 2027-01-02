@@ -86,7 +86,7 @@ export class PublicOrderService {
     const id = uuidSchema.parse(orderId);
     const admin = createAdminClient();
     const { data: store, error: storeError } = await admin.from("stores")
-      .select("id, organization_id, name, slug, business_type, timezone")
+      .select("id, organization_id, name, slug, business_type, timezone, phone, public_whatsapp")
       .ilike("slug", storeSlug).maybeSingle();
     if (storeError) throw storeError;
     if (!store) return null;
@@ -113,6 +113,9 @@ export class PublicOrderService {
         pixPayment = await OrderPixService.getExistingForOrder(id);
         if (!pixPayment && order.payment_status !== "paid") pixPayment = { status: "unavailable", amountCents: Number(order.total_cents), qrCode: null, qrCodeBase64: null, ticketUrl: null, expiresAt: null };
       }
+    } else if (order.payment_status === "paid" && order.payment_method_snapshot === "credit_card") {
+      // InfinitePay can settle the hosted checkout with credit instead of Pix.
+      pixPayment = await OrderPixService.getExistingForOrder(id);
     }
 
     const items = itemsResult.data ?? [];

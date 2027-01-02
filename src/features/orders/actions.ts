@@ -12,6 +12,7 @@ import { CustomerRecognitionService } from "@/server/customers/recognition-servi
 import { CUSTOMER_RECOGNITION_MAX_AGE_SECONDS, customerRecognitionCookieName } from "@/server/customers/recognition-token";
 import { IfoodOrderLifecycleService } from "@/server/integrations/providers/ifood/ifood-order-lifecycle-service";
 import { orderCookieName } from "@/server/orders/order-token";
+import { recentOrdersCookieName, recentOrdersCookieOptions, rememberRecentOrder } from "@/server/orders/recent-order-token";
 import { routeOrderManagerLifecycle } from "@/server/orders/order-manager-lifecycle-router";
 import { OrderQuickFinishService } from "@/server/orders/order-quick-finish-service";
 import { OrderService } from "@/server/orders/order-service";
@@ -57,8 +58,42 @@ export async function createOrderFromCheckoutAction(formData: FormData) {
   const token = cookieStore.get(cartCookie)?.value;
   if (!token) redirect(`/m/${storeSlug}/carrinho`);
 
-  const result = await OrderService.createFromCheckout(storeSlug, token);
-  await OrderNotificationContextService.capture(result.order_id, result.accessToken);
+  const result = await OrderService.createFromCheckout(storeSlug, token, "digital_menu", (scope) => {
+    after(async () => {
+      await ProductExperienceService.capture({ ...scope, userId: null }, {
+        eventName: "px.checkout.step",
+        outcome: "failure",
+        source: "server",
+        metadata: { step: "confirmation", action: "submit" },
+      });
+    });
+  });
+  await finishCheckoutOrder(storeSlug, result);
+}
+
+/** Recover an existing order without saving or submitting the converted cart again. */
+export async function recoverCheckoutOrderAction(formData: FormData) {
+  const storeSlug = String(formData.get("storeSlug") ?? "");
+  if (!/^[a-z0-9][a-z0-9-]{1,62}$/.test(storeSlug)) redirect("/");
+  const token = (await cookies()).get(cartCookieName(storeSlug))?.value;
+  if (!token) return;
+  const result = await OrderService.recoverFromCheckout(storeSlug, token);
+  if (result) await finishCheckoutOrder(storeSlug, result);
+}
+
+async function finishCheckoutOrder(storeSlug: string, result: { order_id: string; accessToken: string }) {
+  const cookieStore = await cookies();
+  const cartCookie = cartCookieName(storeSlug);
+  cookieStore.set(recentOrdersCookieName(storeSlug), rememberRecentOrder(cookieStore.get(recentOrdersCookieName(storeSlug))?.value, { orderId: result.order_id, accessToken: result.accessToken }), recentOrdersCookieOptions(storeSlug));
+  try {
+    await OrderNotificationContextService.capture(result.order_id, result.accessToken);
+  } catch (error) {
+    // A transport failure after commit must not hide a successfully created order.
+    logger.warn("checkout_notification_context_failed", {
+      orderId: result.order_id,
+      errorType: error instanceof Error ? error.name : "unknown",
+    });
+  }
   scheduleOrderWhatsAppNotifications("checkout.order_created", result.order_id);
   scheduleOrderPixCharge(result.order_id);
   cookieStore.set(orderCookieName(storeSlug, result.order_id), result.accessToken, {
@@ -159,6 +194,77 @@ export async function getExternalCancellationReasonsAction(orderId: string): Pro
   } catch (error) {
     return { external: true, reasons: [], error: friendlyOrderActionError(error) };
   }
+}
+
+const bulkQuickFinishIdsSchema = z.array(z.string().uuid()).min(1).max(50);
+
+export type BulkQuickFinishActionState = {
+  ok: boolean;
+  completed: number;
+  failed: number;
+  message: string | null;
+  error: string | null;
+};
+
+export async function bulkQuickFinishAction(
+  _previousState: BulkQuickFinishActionState,
+  formData: FormData,
+): Promise<BulkQuickFinishActionState> {
+  const uniqueIds = Array.from(new Set(formData.getAll("orderIds").map((value) => String(value))));
+  const parsed = bulkQuickFinishIdsSchema.safeParse(uniqueIds);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      completed: 0,
+      failed: 0,
+      message: null,
+      error: "Selecione entre 1 e 50 pedidos elegíveis para finalizar.",
+    };
+  }
+
+  const paymentReceived = formData.get("paymentReceived") === "yes";
+  let completed = 0;
+  let failed = 0;
+
+  for (const orderId of parsed.data) {
+    const startedAt = Date.now();
+    try {
+      await OrderQuickFinishService.finish(orderId, paymentReceived);
+      completed += 1;
+      scheduleOrderWhatsAppNotifications("order_manager.quick_finish", orderId);
+      scheduleOrderActionTelemetry(orderId, "bulk_quick_finish", startedAt, "success");
+    } catch (error) {
+      failed += 1;
+      scheduleOrderActionTelemetry(orderId, "bulk_quick_finish", startedAt, "failure");
+      logger.warn("order_bulk_quick_finish_failed", {
+        orderId,
+        errorType: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
+
+  revalidatePath("/pedidos");
+  revalidatePath("/entregas");
+  revalidatePath("/entregador");
+  revalidatePath("/movimento");
+
+  const message = completed > 0
+    ? failed > 0
+      ? `${completed} pedido(s) finalizado(s). ${failed} pedido(s) precisam de revisão.`
+      : `${completed} pedido(s) finalizado(s) com sucesso.`
+    : null;
+
+  return {
+    ok: completed > 0,
+    completed,
+    failed,
+    message,
+    error: completed === 0
+      ? "Nenhum pedido foi finalizado. Revise os pedidos selecionados e tente novamente."
+      : failed > 0
+        ? `${failed} pedido(s) não puderam ser finalizados e permaneceram no quadro.`
+        : null,
+  };
 }
 
 const managerIntentSchema = z.enum([

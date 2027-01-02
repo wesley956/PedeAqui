@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { CORE_MODULE_KEYS, MODULE_CATALOG, MODULE_KEYS, isModuleKey, moduleLabel } from "@/modules/module-catalog";
+import { PERMISSIONS } from "@/server/access/permissions";
 import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { CommercialCatalogService } from "@/server/billing/commercial-catalog-service";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { getAccessContext } from "@/server/access/context";
 import { ResourcesClient, type ResourceItem } from "./resources-client";
 import styles from "./resources.module.css";
+import { PageHeader } from "@/components/ui/page-header";
 
 const errorMessages: Record<string, string> = {
   conflict: "A configuração mudou em outra aba. Confira novamente antes de confirmar.",
@@ -33,19 +34,22 @@ function availabilityLabel(reason: string | null | undefined) {
 
 export default async function ModulesSettingsPage({ searchParams }: { searchParams: Promise<{ module?: string; error?: string; success?: string }> }) {
   const params = await searchParams;
-  const [snapshot, commercialModules, context] = await Promise.all([
+  const [snapshot, commercialModules] = await Promise.all([
     ModuleAccessService.load(),
     CommercialCatalogService.listCommercialModules(),
-    getAccessContext(),
   ]);
+  const { organizationId, storeId } = snapshot.context;
+  if (!storeId) throw new Error("Module settings require an active store");
   const requestedModule = params.module && isModuleKey(params.module) ? params.module : null;
   const prices = new Map(commercialModules.map((module) => [module.key, module.monthlyPriceCents]));
   const admin = createAdminClient();
-  const { data: pendingRows } = await admin.from("subscription_change_requests")
+  const { data: pendingRows, error: pendingError } = await admin.from("subscription_change_requests")
     .select("feature_id,features(key)")
-    .eq("organization_id", context.organizationId)
+    .eq("organization_id", organizationId)
+    .eq("requested_store_id", storeId)
     .eq("change_type", "add_on")
     .in("status", ["draft", "scheduled"]);
+  if (pendingError) throw pendingError;
   const pendingKeys = new Set((pendingRows ?? []).flatMap((row) => {
     const relation = row.features as unknown as { key?: string } | { key?: string }[] | null;
     const featureKey = Array.isArray(relation) ? relation[0]?.key : relation?.key;
@@ -59,7 +63,11 @@ export default async function ModulesSettingsPage({ searchParams }: { searchPara
     const enabled = snapshot.enabledModuleKeys.has(key);
     const core = CORE_MODULE_KEYS.includes(key);
     const availability = snapshot.availability[key];
-    const blockedActivation = !enabled && (availability.reason === "not_in_plan" || availability.reason === "not_supported_by_profile" || availability.reason === "permission_denied");
+    const inPlan = snapshot.entitlementAllowedByModule.get(key) !== false;
+    const reason = inPlan ? availability.reason : "not_in_plan";
+    const blockedActivation = !enabled && (!inPlan || reason === "not_supported_by_profile" || reason === "permission_denied");
+    const monthlyPriceCents = prices.get(key) ?? null;
+    const canRequest = !inPlan && monthlyPriceCents !== null && snapshot.permissionKeys.includes(PERMISSIONS.ORGANIZATION_MANAGE);
     return [{
       key,
       label: moduleLabel(key, snapshot.businessType),
@@ -67,9 +75,10 @@ export default async function ModulesSettingsPage({ searchParams }: { searchPara
       enabled,
       core,
       canActivate: !blockedActivation,
-      availabilityLabel: availabilityLabel(availability.reason),
+      availabilityLabel: availabilityLabel(reason),
       dependencies: definition.dependencies.map((dependency) => moduleLabel(dependency, snapshot.businessType)),
-      monthlyPriceCents: prices.get(key) ?? null,
+      monthlyPriceCents,
+      canRequest,
       requestPending: pendingKeys.has(key),
     }];
   });
@@ -81,10 +90,7 @@ export default async function ModulesSettingsPage({ searchParams }: { searchPara
       : params.success ? "Configuração atualizada com sucesso." : null;
 
   return <section className={styles.page}>
-    <header className={styles.header}>
-      <div><p className={styles.eyebrow}>CONFIGURAÇÕES</p><h1>Recursos do PedeAqui</h1><p>Use os recursos incluídos no seu plano e solicite módulos extras quando precisar.</p></div>
-      <Link href="/configuracoes" className={styles.back}>← Voltar</Link>
-    </header>
+    <PageHeader title="Recursos do PedeAqui" description="Use os recursos incluídos no seu plano e solicite módulos extras quando precisar." actions={<Link href="/configuracoes" className={styles.back}>← Voltar</Link>} />
 
     <div className={styles.notice}><strong>Regra comercial:</strong> recursos fora do plano não podem ser ativados diretamente. Quando houver preço adicional, você verá o valor e poderá solicitar a ativação. Nada é cobrado ou liberado sem aprovação.</div>
     {params.error ? <div className={styles.error} role="alert">{errorMessages[params.error] ?? errorMessages.failed}</div> : null}

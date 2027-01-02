@@ -21,12 +21,12 @@ describe("frontend performance QA [316]", () => {
 
   it("keeps product thumbnails lazy with explicit dimensions and async decode", () => {
     const card = read("src/features/menu/public-product-card.tsx");
-    expect(card).toContain('width={104} height={104} loading="lazy" decoding="async"');
+    expect(card).toContain('width={88} height={88} loading="lazy" decoding="async"');
     expect(card).not.toContain('fetchPriority="high"');
   });
 
   it("prioritizes only the above-fold product hero", () => {
-    const page = read("src/app/m/[slug]/produto/[id]/page.tsx");
+    const page = (read("src/app/m/[slug]/produto/[id]/page.tsx") + read("src/features/menu/product-detail.tsx"));
     expect(page).toContain('width={720} height={360} fetchPriority="high" decoding="async"');
   });
 

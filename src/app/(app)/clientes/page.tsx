@@ -5,10 +5,16 @@ import { createCustomerAction } from "@/features/customers/actions";
 import { CustomerService } from "@/server/customers/customer-service";
 import { formatCents } from "@/server/catalog/money";
 import styles from "./customers-list-v3.module.css";
+import { PageHeader } from "@/components/ui/page-header";
 
 function dateLabel(value: string | null) {
   if (!value) return "Sem compras";
   return new Date(value).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
+function customerInitials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2)
+    .map((part) => Array.from(part)[0] ?? "").join("").toLocaleUpperCase("pt-BR");
 }
 
 export default async function CustomersPage({ searchParams }: { searchParams: Promise<{ q?: string; sort?: string }> }) {
@@ -17,14 +23,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
 
   return (
     <section className={styles.page}>
-      <header className={styles.header}>
-        <div className={styles.headerCopy}>
-          <p className="muted">CLIENTES E HISTÓRICO</p>
-          <h1>Clientes</h1>
-          <p className="muted">Encontre quem já comprou, veja o histórico e acesse os dados que ajudam no próximo atendimento.</p>
-        </div>
-        <span className={styles.count}>{customers.length} nesta visualização</span>
-      </header>
+      <PageHeader title="Clientes" description="Encontre quem já comprou, veja o histórico e acesse os dados que ajudam no próximo atendimento." status={<span className={styles.count}>{customers.length} nesta visualização</span>} />
 
       <details className={styles.create}>
         <summary>Cadastrar cliente manualmente</summary>
@@ -59,9 +58,12 @@ export default async function CustomersPage({ searchParams }: { searchParams: Pr
           </div>
         ) : customers.map((customer) => (
           <Link href={`/clientes/${customer.id}`} key={customer.id} className={styles.row}>
-            <div className={styles.identity}>
-              <span className={styles.name}>{customer.name}</span>
-              <span className={styles.contact}>{customer.phone || customer.email || "Sem contato informado"}</span>
+            <div className={styles.customer}>
+              <span className={styles.initials} aria-hidden="true">{customerInitials(customer.name)}</span>
+              <div className={styles.identity}>
+                <span className={styles.name}>{customer.name}</span>
+                <span className={styles.contact}>{customer.phone || customer.email || "Sem contato informado"}</span>
+              </div>
             </div>
             <div className={styles.stat}><span>Pedidos</span><strong>{customer.orders_count}</strong></div>
             <div className={styles.stat}><span>Total gasto</span><strong>{formatCents(Number(customer.total_spent_cents))}</strong></div>

@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS, type PermissionKey } from "@/server/access/permissions";
 import { parseMoneyToCents } from "@/server/catalog/money";
 import { parseInventoryQuantity } from "@/server/inventory/values";
@@ -17,7 +18,7 @@ function optionalCost(value?: string | null) { return value?.trim() ? parseMoney
 
 export class PurchaseService {
   static async load() {
-    const context = await authorize(PERMISSIONS.PURCHASES_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("purchases", PERMISSIONS.PURCHASES_VIEW);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const [ordersResult, suppliersResult, supplierConfigsResult, catalogResult, inventoryResult, inventoryConfigsResult, balancesResult, canManage, canReceive] = await Promise.all([
@@ -69,13 +70,13 @@ export class PurchaseService {
   }
 
   private static async scopedOrder(orderId: string, permission: PermissionKey) {
-    const context = await authorize(permission); const storeId = requireStore(context.storeId); const id = uuid.parse(orderId); const admin = createAdminClient();
+    const context = await ModuleAccessService.requireWithPermission("purchases", permission); const storeId = requireStore(context.storeId); const id = uuid.parse(orderId); const admin = createAdminClient();
     const { data, error } = await admin.from("purchase_orders").select("id,status").eq("id", id).eq("organization_id", context.organizationId).eq("store_id", storeId).maybeSingle();
     if (error) throw error; if (!data) throw new Error("Pedido de compra fora da unidade ativa"); return { context, storeId, id, admin };
   }
 
   static async create(input: { supplierId: string; items: Array<{ inventoryItemId: string; quantity: string; unitCostInput?: string | null }>; expectedAt?: string | null; notes?: string | null; idempotencyKey: string }) {
-    const context = await authorize(PERMISSIONS.PURCHASES_MANAGE); const storeId = requireStore(context.storeId); const supplierId = uuid.parse(input.supplierId);
+    const context = await ModuleAccessService.requireWithPermission("purchases", PERMISSIONS.PURCHASES_MANAGE); const storeId = requireStore(context.storeId); const supplierId = uuid.parse(input.supplierId);
     if (input.items.length === 0) throw new Error("Inclua ao menos um item na compra");
     const items = input.items.map((item) => ({ inventory_item_id: uuid.parse(item.inventoryItemId), quantity: parseInventoryQuantity(item.quantity), ...(optionalCost(item.unitCostInput) === null ? {} : { unit_cost_cents: optionalCost(item.unitCostInput) }) }));
     const admin = createAdminClient();

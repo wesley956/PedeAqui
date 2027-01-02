@@ -39,6 +39,11 @@ describe("informal greeting preserves canonical routing", () => {
     expect(UnifiedIntelligenceRouter.route({ context: context(mode), message: "Oii", session: { active: true, kind: "whatsapp_order", step: "order_items" } })).toMatchObject({ wouldHandle: false, tool: null, handoffReason: "human_lock" });
   });
 
+  it("preserves ordinary greetings and explicit menu navigation", () => {
+    expect(resolveWhatsAppBotIntent("Oi", "menu")).toBe("menu");
+    expect(resolveWhatsAppBotIntent("menu", "awaiting_tracking_code")).toBe("menu");
+  });
+
   it("does not classify arbitrary words starting with oi as a greeting", () => {
     expect(resolveWhatsAppBotIntent("oiiproduto", "menu")).toBe("unknown");
     expect(resolveWhatsAppBotIntent("oito", "menu")).toBe("unknown");

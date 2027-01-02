@@ -37,7 +37,7 @@ describe("growth objective journeys [1019]", () => {
     expect(migration).toBe(canonical);
     expect(migration).toContain("if not private.store_module_enabled(p_rule.organization_id,p_rule.store_id,'growth')");
     expect(migration).toContain("and private.store_module_enabled(cr.organization_id,cr.store_id,'growth')");
-    expect(worker).toContain('StoreModuleStateService.isEnabled(job.organization_id, job.store_id, "growth")');
+    expect(worker).toContain('StoreModuleStateService.isAvailableUnderPlan(job.organization_id, job.store_id, "growth")');
     expect(worker).toContain("growth_module_disabled");
   });
 

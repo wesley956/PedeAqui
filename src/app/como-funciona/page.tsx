@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { readSignupAttribution, withSignupAttribution, type SignupAttributionQuery } from "@/lib/auth/signup-attribution";
 import {
   CommercialCta,
   FlowSteps,
@@ -15,17 +16,19 @@ export const metadata: Metadata = {
   description: "Veja como o cliente abre o cardápio, monta o pedido, escolhe entrega ou retirada e acompanha a compra no PedeAqui.",
 };
 
-export default function ComoFuncionaPage() {
+export default async function ComoFuncionaPage({ searchParams }: { searchParams: Promise<SignupAttributionQuery> }) {
+  const attribution = readSignupAttribution(await searchParams);
+  const commercialHref = (path: string) => withSignupAttribution(path, attribution);
   return (
-    <MarketingShell>
+    <MarketingShell attribution={attribution}>
       <MarketingHero
         eyebrow="Como funciona"
         title={<>Um pedido simples para o cliente e <span style={{ color: "var(--brand-primary)" }}>claro para quem atende.</span></>}
         description="O PedeAqui conduz cada etapa sem exigir que o cliente entenda o sistema. Ele escolhe o que quer, informa o necessário e acompanha o pedido depois da confirmação."
       >
         <div className={styles.heroActions}>
-          <Link href="/cadastro" className={styles.primaryButton}>Criar minha conta</Link>
-          <Link href="/pedidos-e-atendimento" className={styles.secondaryButton}>E depois do pedido?</Link>
+          <Link href={commercialHref("/cadastro")} className={styles.primaryButton}>Criar minha conta</Link>
+          <Link href={commercialHref("/pedidos-e-atendimento")} className={styles.secondaryButton}>E depois do pedido?</Link>
         </div>
       </MarketingHero>
 
@@ -73,7 +76,7 @@ export default function ComoFuncionaPage() {
         </div>
       </MarketingSection>
 
-      <CommercialCta title="Quer saber o que sua equipe vê depois?" description="Continue pela parte de pedidos e atendimento ou crie sua conta para conhecer o sistema." />
+      <CommercialCta title="Quer saber o que sua equipe vê depois?" description="Continue pela parte de pedidos e atendimento ou crie sua conta para conhecer o sistema." signupHref={commercialHref("/cadastro")} />
     </MarketingShell>
   );
 }

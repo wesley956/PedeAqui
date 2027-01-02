@@ -10,25 +10,28 @@ const shell = read("src/components/layout/app-shell.tsx");
 const layout = read("src/app/(app)/layout.tsx");
 
 describe("global human attention alert", () => {
-  it("counts only customer-requested human attention inside the current tenant/store", () => {
-    expect(service).toContain('.eq("organization_id", context.organizationId)');
-    expect(service).toContain('.eq("store_id", storeId)');
-    expect(service).toContain('.eq("status", "waiting_agent")');
-    expect(service).toContain('.not("human_attention_requested_at", "is", null)');
-    expect(service).toContain('{ count: "exact" }');
+  it("uses the customer-requested unanswered projection inside the current tenant/store", () => {
+    expect(service).toContain('admin.rpc("conversation_customer_attention_candidates_internal"');
+    expect(service).toContain('p_organization_id: context.organizationId');
+    expect(service).toContain('p_store_id: storeId');
+    expect(service).toContain('customerAttentionSnapshot(data');
   });
 
   it("renders in the global app shell and links directly to the waiting queue", () => {
     expect(shell).toContain("<HumanAttentionAlert");
     expect(alert).toContain('status: "waiting_agent"');
-    expect(alert).toContain("Atender agora");
-    expect(alert).toContain("aguardando atendimento humano");
+    expect(alert).toContain("Ver solicitações");
+    expect(alert).toContain("solicitações de atendimento pendentes");
   });
 
   it("updates from realtime conversation changes and only loads for authorized users", () => {
     expect(alert).toContain('table: "conversations"');
-    expect(alert).toContain("router.refresh()");
-    expect(layout).toContain("PERMISSIONS.CONVERSATIONS_VIEW");
+    expect(alert).not.toContain("router.refresh()");
+    expect(alert).toContain("/api/conversations/human-attention?storeId=");
+    expect(alert).toContain('status === "SUBSCRIBED" && reconnecting');
+    expect(alert).toContain('document.addEventListener("visibilitychange", onVisible)');
+    expect(alert).toContain('window.addEventListener("online", onOnline)');
+    expect(layout).toContain("navigationAccess.moduleAvailability.conversations.available");
     expect(layout).toContain("HumanAttentionAlertService.load()");
   });
 });

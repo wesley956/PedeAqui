@@ -6,6 +6,7 @@ import { ContractAcceptanceForm } from "./contract-acceptance-form";
 import { GeneratePixButton } from "./generate-pix-button";
 import { PixCopyButton } from "./pix-copy-button";
 import styles from "./assinatura.module.css";
+import { PageHeader } from "@/components/ui/page-header";
 
 const money = (value: number, currency = "BRL") => (value / 100).toLocaleString("pt-BR", { style: "currency", currency });
 const dateTime = (value: string | null) => value ? new Date(value).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "Não definido";
@@ -27,7 +28,16 @@ export default async function CustomerSubscriptionPage() {
   const subscription = data.subscription;
 
   if (!subscription) {
-    return <main className={styles.page}><section className={styles.hero}><div><p className={styles.eyebrow}>MINHA CONTA</p><h1>Minha assinatura</h1><p>A assinatura do PedeAqui ainda não foi configurada para esta empresa.</p></div></section></main>;
+    return (
+      <main className={styles.page}>
+        <PageHeader title="Minha assinatura" />
+        <section className={styles.card} aria-labelledby="subscription-empty-title">
+          <h2 id="subscription-empty-title">Sua empresa ainda não tem uma assinatura</h2>
+          <p className={styles.muted}>Compare os recursos e valores dos planos do PedeAqui.</p>
+          <div><Link href="/planos" className={styles.secondaryLink}>Ver planos</Link></div>
+        </section>
+      </main>
+    );
   }
 
   const contract = await SubscriptionContractAcceptanceService.status(subscription.id);
@@ -49,14 +59,7 @@ export default async function CustomerSubscriptionPage() {
 
   return (
     <main className={styles.page}>
-      <section className={styles.hero}>
-        <div>
-          <p className={styles.eyebrow}>MINHA CONTA · PEDEAQUI</p>
-          <h1>Minha assinatura</h1>
-          <p>Veja seu plano, mensalidade, contrato, próximos vencimentos, módulos adicionais e histórico de pagamentos em um só lugar.</p>
-        </div>
-        <span className={styles.badge}>{subscriptionStatus[subscription.status] ?? subscription.status}</span>
-      </section>
+      <PageHeader title="Minha assinatura" description="Veja seu plano, mensalidade, contrato, próximos vencimentos, módulos adicionais e histórico de pagamentos em um só lugar." status={<span className={styles.badge}>{subscriptionStatus[subscription.status] ?? subscription.status}</span>} />
 
       {headline ? <section className={styles.card} aria-live="polite">
         <div><p className={styles.eyebrow}>SITUAÇÃO DA CONTA</p><h2>{headline}</h2></div>
@@ -74,12 +77,12 @@ export default async function CustomerSubscriptionPage() {
       </section>
 
       <section className={styles.card}>
-        <div><p className={styles.eyebrow}>REGRAS DE COBRANÇA</p><h2>Como funcionam vencimento, carência e bloqueio</h2></div>
+        <div><p className={styles.eyebrow}>REGRAS DE COBRANÇA</p><h2>Como funciona sua assinatura</h2></div>
         <div className={styles.rows}>
-          <Row label="Vencimento" value={subscription.billingDueDay ? `Todo dia ${subscription.billingDueDay}` : "Conforme o próximo vencimento"} helper="O PIX da mensalidade é disponibilizado no painel antes do vencimento." />
-          <Row label="Carência após o vencimento" value={`${subscription.gracePeriodDays} dia${subscription.gracePeriodDays === 1 ? "" : "s"}`} helper="Se o pagamento ainda não tiver sido confirmado, o acesso continua funcionando normalmente durante esse período de tolerância." />
-          <Row label="Após a carência" value="Acesso operacional suspenso" helper="Se a mensalidade continuar em aberto após o fim da tolerância, o uso operacional do PedeAqui é suspenso até a regularização. Seus dados permanecem preservados." />
-          <Row label="Confirmação e reativação" value="Automáticas" helper="Quando o Mercado Pago confirma o PIX, o PedeAqui registra o pagamento, atualiza a próxima mensalidade e libera automaticamente um acesso que tenha sido suspenso por inadimplência." />
+          <Row label="Vencimento mensal" value={subscription.billingDueDay ? `Todo dia ${subscription.billingDueDay}` : "Conforme o próximo vencimento"} helper="Consulte a mensalidade e gere o Pix na seção de pagamento." />
+          <Row label="Período de tolerância" value={`${subscription.gracePeriodDays} dia${subscription.gracePeriodDays === 1 ? "" : "s"}`} helper="Após o vencimento, os recursos contratados continuam disponíveis durante esse prazo." />
+          <Row label="Após a tolerância" value="Suspensão temporária" helper="Se a mensalidade permanecer em aberto, o acesso operacional será suspenso até a regularização. Seus dados serão preservados." />
+          <Row label="Renovação e reativação" value="Automáticas" helper="Após a confirmação do Pix pelo Mercado Pago, a assinatura é renovada e o acesso é restabelecido, se necessário." />
         </div>
       </section>
 

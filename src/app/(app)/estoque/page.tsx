@@ -7,6 +7,8 @@ import {
   InventorySettingsForm, InventoryTransferForm,
 } from "@/features/inventory/inventory-forms";
 import styles from "./inventory-operations.module.css";
+import fields from "@/components/ui/operation-fields.module.css";
+import { PageHeader } from "@/components/ui/page-header";
 
 const movementLabels: Record<string, string> = { purchase: "Entrada", sale: "Venda", loss: "Perda", adjustment: "Ajuste", transfer: "Transferência", production: "Produção", return: "Retorno" };
 function costInput(micros: number | string, unit: InventoryBaseUnit) { const value = Number(micros); const reais = unit === "unit" ? value / 100_000_000 : value / 100_000; return reais.toFixed(2).replace(".", ","); }
@@ -20,10 +22,7 @@ export default async function InventoryPage() {
   const negative = configured.filter((item) => Number(item.balance?.quantity ?? 0) < 0);
 
   return <section className={styles.page}>
-    <header className={styles.header}>
-      <div className={styles.headerCopy}><p className="muted">ESTOQUE E COMPRAS</p><h1>Estoque</h1><p className="muted">Veja o que você tem, identifique o que precisa de reposição e registre entradas, perdas, contagens ou transferências.</p></div>
-      <Link href="/estoque/fichas" className={styles.link}>Fichas técnicas →</Link>
-    </header>
+    <PageHeader title="Estoque" description="Veja o que você tem, identifique o que precisa de reposição e registre entradas, perdas, contagens ou transferências." actions={<Link href="/estoque/fichas" className={styles.link}>Fichas técnicas →</Link>} />
 
     <div className={styles.metrics}>
       <Metric label="Insumos controlados" value={configured.length} />
@@ -59,7 +58,10 @@ export default async function InventoryPage() {
       </div>
 
       <aside className={styles.aside}>
-        {data.canManage ? <article className={`card ${styles.asideCard}`}><div><h2>Novo insumo</h2><p className="muted">Cadastre o item que você quer acompanhar no estoque.</p></div><InventoryItemCreateForm /></article> : null}
+        {data.canManage ? <details className={`card ${styles.asideCard} ${fields.disclosure}`}>
+          <summary>Novo insumo</summary>
+          <div className={fields.disclosureBody}><InventoryItemCreateForm /></div>
+        </details> : null}
         {data.canManage && data.items.some((item) => !item.config) ? <article className={`card ${styles.asideCard}`}><div><h2>Insumos de outras unidades</h2><p className="muted">Ative nesta unidade quando quiser usar o item em transferências ou fichas técnicas.</p></div>{data.items.filter((item) => !item.config).map((item) => <div key={item.id}><strong>{item.name}</strong><EnableInventoryItemForm itemId={item.id} /></div>)}</article> : null}
       </aside>
     </div>

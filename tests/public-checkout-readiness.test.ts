@@ -6,7 +6,7 @@ import { parseMoneyToCents } from "@/server/catalog/money";
 
 const checkoutService = readFileSync("src/server/checkout/checkout-service.ts", "utf8");
 const checkoutActions = readFileSync("src/features/checkout/actions.ts", "utf8");
-const checkoutPage = readFileSync("src/app/m/[slug]/checkout/page.tsx", "utf8");
+const checkoutPage = readFileSync("src/app/m/[slug]/checkout/page.tsx", "utf8") + readFileSync("src/features/checkout/express-checkout-form.tsx", "utf8") + readFileSync("src/features/checkout/express-actions.ts", "utf8");  // Checkout Expresso: página + formulário único + ação
 const cartActions = readFileSync("src/features/cart/actions.ts", "utf8");
 const deliveryPage = readFileSync("src/app/(app)/configuracoes/entrega/page.tsx", "utf8");
 
@@ -31,14 +31,15 @@ describe("public cart and checkout readiness [PA-DIAG-026-030]", () => {
   });
 
   it("loads independent checkout data concurrently and resolves module state server-side", () => {
-    expect(checkoutService).toContain("const [session, methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled] = await Promise.all");
+    expect(checkoutService).toContain("const [session, methods, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled, allowScheduling] = await Promise.all");
     expect(checkoutService).toContain("const [cartResult, menu] = await Promise.all");
-    expect(checkoutService).toContain("StoreModuleStateService.isEnabled");
-    expect(checkoutPage).toContain("const data = await CheckoutService.load");
+    expect(checkoutService).toContain("StoreModuleStateService.isAvailableUnderPlan");
+    expect(checkoutPage).toContain("data = await CheckoutService.load");
   });
 
   it("does not present distance as enforced without geocoding", () => {
-    expect(deliveryPage).toContain("O checkout não usa distância sem geocodificação");
+    expect(deliveryPage).toContain("Cadastre os bairros atendidos para definir a cobertura");
+    expect(deliveryPage).not.toContain('value="distance"');
     expect(deliveryPage).toContain("Cobertura validada por bairro");
     expect(deliveryPage).not.toContain('name="maxDistanceKm"');
   });

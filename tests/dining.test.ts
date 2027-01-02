@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { canManuallyTransitionTable, occupiedMinutes, tabBalance } from "@/server/dining/model";
+import { canManuallyTransitionTable, formatOccupiedDuration, occupiedMinutes, tabBalance } from "@/server/dining/model";
 
 const sql = [
   "supabase/sql/33_dining_core.sql",
@@ -23,6 +23,9 @@ describe("dining domain", () => {
   it("computes occupancy time defensively", () => {
     expect(occupiedMinutes("2026-08-11T00:00:00.000Z", Date.parse("2026-08-11T00:42:30.000Z"))).toBe(42);
     expect(occupiedMinutes(null)).toBe(0);
+    expect(formatOccupiedDuration(null)).toBe("0 min");
+    expect(formatOccupiedDuration("2026-08-11T00:00:00.000Z", Date.parse("2026-08-11T01:00:00.000Z"))).toBe("1 h");
+    expect(formatOccupiedDuration("2026-08-11T00:00:00.000Z", Date.parse("2026-08-12T02:15:00.000Z"))).toBe("1 d 2 h 15 min");
   });
 });
 

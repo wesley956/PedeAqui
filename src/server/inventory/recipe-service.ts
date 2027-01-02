@@ -3,6 +3,7 @@ import "server-only";
 import { z } from "zod";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { authorize, AuthorizationError } from "@/server/access/authorize";
+import { ModuleAccessService } from "@/server/modules/module-access-service";
 import { PERMISSIONS } from "@/server/access/permissions";
 import { parseInventoryQuantity } from "@/server/inventory/values";
 
@@ -20,7 +21,7 @@ async function canManage(context: Awaited<ReturnType<typeof authorize>>) {
 
 export class RecipeService {
   static async load() {
-    const context = await authorize(PERMISSIONS.RECIPES_VIEW);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.RECIPES_VIEW);
     const storeId = requireStore(context.storeId);
     const admin = createAdminClient();
     const [productsResult, groupsResult, modifiersResult, itemsResult, configsResult, recipesResult, recipeItemsResult, canEdit] = await Promise.all([
@@ -57,7 +58,7 @@ export class RecipeService {
   }
 
   static async createVersion(input: { targetType: string; targetId: string; items: Array<{ inventoryItemId: string; quantity: string }>; notes?: string | null; effectiveAt?: string | null }) {
-    const context = await authorize(PERMISSIONS.RECIPES_MANAGE);
+    const context = await ModuleAccessService.requireWithPermission("inventory", PERMISSIONS.RECIPES_MANAGE);
     const storeId = requireStore(context.storeId);
     const type = targetType.parse(input.targetType);
     const targetId = uuid.parse(input.targetId);

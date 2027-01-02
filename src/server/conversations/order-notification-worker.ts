@@ -1,4 +1,5 @@
 import "server-only";
+import { WhatsAppAutomationHoursService } from "@/server/conversations/automation-hours-service";
 
 import { randomUUID } from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -275,6 +276,10 @@ async function processOne(job: QueueRow, workerId: string) {
   }
 
   const appUrl = process.env.APP_URL;
+  if (!await WhatsAppAutomationHoursService.canSend({ organizationId: job.organization_id, storeId: job.store_id })) {
+    await finish({ notificationId: job.id, workerId, status: "skipped", errorCode: "outside_open_hours", errorMessage: "Envio automático silenciado porque o restaurante está fechado ou pausado." });
+    return "skipped" as const;
+  }
   if (!appUrl) {
     await finish({ notificationId: job.id, workerId, status: "failed", errorCode: "app_url_missing", errorMessage: "Endereço público do PedeAqui não configurado.", retryAfterSeconds: 1800 });
     return "failed" as const;
@@ -316,8 +321,11 @@ async function processOne(job: QueueRow, workerId: string) {
     .select("created_at")
     .eq("organization_id", job.organization_id)
     .eq("store_id", job.store_id)
-    .eq("conversation_id", conversation.conversation_id)
+    // An outbound notification can open a new conversation after an earlier one
+    // closed. The Meta support window belongs to this contact, not a thread.
+    .eq("contact_id", conversation.contact_id)
     .eq("direction", "inbound")
+    .eq("sender_type", "contact")
     .order("created_at", { ascending: false })
     .limit(1)
     .maybeSingle();

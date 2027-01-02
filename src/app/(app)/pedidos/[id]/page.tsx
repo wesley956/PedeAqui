@@ -80,7 +80,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
   const canCancel = !["completed", "canceled", "rejected"].includes(order.order_status)
     && !["delivered", "picked_up_by_customer", "served"].includes(order.fulfillment_status);
   const fulfillmentTypeLabel = order.fulfillment_type === "delivery" ? "Entrega"
-    : order.fulfillment_type === "counter" ? "Balcão"
+    : order.fulfillment_type === "counter" ? (order.channel === "pdv" ? "Consumir no local" : "Balcão")
       : ["table", "dine_in"].includes(order.fulfillment_type) ? "Mesa" : "Retirada";
   const channelLabel = order.channel === "digital_menu" || order.channel === "menu" ? "Cardápio"
     : order.channel === "table_qr" || order.channel === "dining" ? "Salão"
@@ -163,7 +163,7 @@ export default async function OrderDetailPage({ params, searchParams }: { params
             {items.map((item) => (
               <div key={item.id} className={styles.item}>
                 <div className={styles.itemMain}><strong>{item.quantity}× {item.product_name_snapshot}</strong><strong>{money(item.line_total_cents)}</strong></div>
-                {item.modifiers.length > 0 ? <div className={styles.itemMeta}>{item.modifiers.map((modifier) => `${modifier.modifier_name_snapshot}${Number(modifier.unit_price_cents) > 0 ? ` (+${money(modifier.unit_price_cents)})` : ""}`).join(" · ")}</div> : null}
+                {item.modifiers.length > 0 ? <div className={styles.itemMeta}>{item.modifiers.map((modifier) => `${(modifier.quantity ?? 1) > 1 ? `${modifier.quantity}x ` : ""}${modifier.modifier_name_snapshot}${Number(modifier.unit_price_cents) > 0 ? ` (+${money(modifier.unit_price_cents * (modifier.quantity ?? 1))})` : ""}`).join(" · ")}</div> : null}
                 {item.note ? <div className={styles.itemMeta}><strong>Observação:</strong> {item.note}</div> : null}
               </div>
             ))}

@@ -20,6 +20,7 @@ import { InboxIntelligenceService } from "@/server/conversations/inbox-intellige
 import { conversationStatusLabel, type ConversationStatus } from "@/server/conversations/model";
 import { ConversationTimeline } from "./conversation-timeline";
 import styles from "./conversations.module.css";
+import { NavigationIcon } from "@/components/ui/navigation-icon";
 
 const orderStatusLabels: Record<string, string> = {
   pending_confirmation: "Aguardando confirmação",
@@ -149,7 +150,7 @@ export default async function ConversationsPage({
         </div>
         <div className={styles.integrationStatus} aria-label="Estado do atendimento">
           <Badge tone={inbox.integration.enabled ? "success" : "neutral"}>WhatsApp {inbox.integration.enabled ? "ativo" : inbox.integration.configured ? "configurado" : "não configurado"}</Badge>
-          <Badge tone={inbox.integration.aiEnabled ? "success" : "neutral"}>Robô {inbox.integration.aiEnabled ? "ativo" : "desligado"}</Badge>
+          <Badge tone={inbox.integration.enabled && inbox.integration.botEnabled ? "success" : "neutral"}>Robô da loja {inbox.integration.enabled && inbox.integration.botEnabled ? "ativo" : "desligado"}</Badge>
         </div>
       </header>
 
@@ -162,7 +163,7 @@ export default async function ConversationsPage({
       {params.erro === "provider_non_retryable" ? <div className={styles.alert} role="alert"><strong>A Meta rejeitou o envio.</strong><p>Revise a conexão ou o template aprovado antes de tentar novamente.</p></div> : null}
 
       {inbox.conversations.length === 0 && !params.cursor ? <div className={styles.empty}><EmptyState title="Nenhuma conversa nesta fila" description="Novas mensagens aparecerão aqui automaticamente quando um canal estiver conectado." /></div> : (
-        <div className={styles.workspace} data-selected={detail ? "true" : undefined}>
+        <div className={styles.workspace} data-selected={detail ? "true" : undefined} data-context={detail && detailContext ? "true" : undefined}>
           <aside className={styles.inboxPanel} aria-label="Lista de conversas">
             <div className={styles.inboxToolbar}>
               <div className={styles.inboxTitleRow}>
@@ -230,6 +231,17 @@ export default async function ConversationsPage({
               </div>
             </div>
 
+            {detail.conversation.status === "waiting_agent" || detail.conversation.status === "human" ? <div className={styles.alert} role="status">
+              <strong>Robô pausado nesta conversa</strong>
+              <p>{latestHistory[0]?.reason === "Resposta enviada pelo WhatsApp Business"
+                ? "Uma resposta enviada pelo WhatsApp Business passou esta conversa para atendimento manual."
+                : "Esta conversa está em atendimento humano. O robô aguarda a retomada para responder."} As mensagens do cliente continuam chegando normalmente.</p>
+              <p>{detail.conversation.status === "waiting_agent"
+                ? "A fila permanece aberta enquanto o cliente aguarda resposta. Com encerramento automático ativo, conversas respondidas pela equipe e inativas podem ser encerradas, preservando pedidos em andamento."
+                : "Ao terminar o atendimento, retome o robô para que ele responda às próximas mensagens."}</p>
+              <form action={returnConversationToBotAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button type="submit">Retomar robô</Button></form>
+            </div> : null}
+
             <ConversationTimeline
               conversationId={detail.conversation.id}
               storeId={context.storeId}
@@ -244,8 +256,7 @@ export default async function ConversationsPage({
               <div className={styles.actions}>
                 {detail.conversation.status !== "human" ? <form action={assumeConversationAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button type="submit">Assumir atendimento</Button></form> : null}
                 {detail.conversation.status !== "waiting_agent" && detail.conversation.status !== "closed" ? <form action={queueConversationAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button tone="secondary" type="submit">Colocar na fila</Button></form> : null}
-                {detail.conversation.status !== "bot" && detail.conversation.status !== "closed" ? <form action={returnConversationToBotAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button tone="secondary" type="submit">Voltar ao robô</Button></form> : null}
-                {detail.conversation.status !== "closed" ? <form action={closeConversationAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button tone="danger" type="submit">Encerrar</Button></form> : null}
+                {detail.conversation.status !== "closed" ? <form action={closeConversationAction}><input type="hidden" name="conversationId" value={detail.conversation.id} /><Button tone="secondary" type="submit">Encerrar</Button></form> : null}
               </div>
 
               {detail.conversation.status === "human" && isAssignedToCurrentUser ? <div className={styles.sendStatus} data-open={detail.sendCapability.canSendFreeform || undefined}>
@@ -295,7 +306,7 @@ export default async function ConversationsPage({
               {detail.conversation.status === "human" && isAssignedToCurrentUser && !detail.sendCapability.canSendFreeform && detail.sendCapability.canSendTemplate && detail.sendCapability.templateCatalogAvailable && detail.sendCapability.templates.length === 0 ? <p className={styles.replyHint}>Não há template aprovado compatível disponível para resposta manual nesta conta.</p> : null}
             </div>
           </Card> : <div className={styles.threadPlaceholder}>
-            <div className={styles.placeholderIcon} aria-hidden="true">💬</div>
+            <div className={styles.placeholderIcon} aria-hidden="true"><NavigationIcon name="conversations" width={28} height={28} /></div>
             <strong>Selecione uma conversa</strong>
             <p>Abra um contato da caixa de entrada para ver o histórico e iniciar o atendimento.</p>
           </div>}

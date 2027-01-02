@@ -1,24 +1,14 @@
 import Link from "next/link";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
-import type { InputHTMLAttributes, ReactNode } from "react";
-import { PedeAquiLogo } from "@/components/brand/pedeaqui-brand";
-import {
-  saveCheckoutAddressAction,
-  saveCheckoutFulfillmentAction,
-  saveCheckoutIdentityAction,
-  saveCheckoutPaymentAction,
-  saveCheckoutScheduleAction,
-  useSavedCheckoutAddressAction,
-} from "@/features/checkout/actions";
-import { applyCheckoutBenefitsAction, clearCheckoutBenefitsAction } from "@/features/checkout/benefit-actions";
-import { confirmCheckoutOrderAction } from "@/features/checkout/confirm-order-action";
-import { FinalOrderOptions, paymentMethodHelp } from "@/features/checkout/final-order-options";
-import { NeighborhoodSelect } from "@/features/checkout/neighborhood-select";
-import { PaymentMethodFields } from "@/features/checkout/payment-method-fields";
-import { SubmitOrderButton } from "@/features/checkout/submit-order-button";
+import { ExpressCheckoutForm, type ExpressBlock } from "@/features/checkout/express-checkout-form";
+import { paymentMethodHelp } from "@/features/checkout/final-order-options";
+import { ScrollToActiveStage } from "@/features/checkout/scroll-to-active-stage";
+import { StoreOrderStatus } from "@/features/menu/store-order-status";
 import { cartCookieName } from "@/server/cart/cart-token";
-import { CheckoutService } from "@/server/checkout/checkout-service";
+import { CheckoutError, CheckoutService } from "@/server/checkout/checkout-service";
+import { OrderService } from "@/server/orders/order-service";
+import { recoverCheckoutOrderAction } from "@/features/orders/actions";
 import { paymentMethodLabels } from "@/server/checkout/schemas";
 import { customerRecognitionCookieName } from "@/server/customers/recognition-token";
 import { GrowthService } from "@/server/growth/growth-service";
@@ -41,26 +31,18 @@ const errorMessages: Record<string, string> = {
   cart_empty: "Seu carrinho está vazio.", invalid_phone: "Informe um WhatsApp válido.", invalid_identity: "Confira seu nome, WhatsApp e e-mail.",
   invalid_fulfillment: "Escolha entrega ou retirada.", invalid_address: "Confira rua, número e selecione um bairro atendido.",
   invalid_payment: "Escolha uma forma de pagamento válida.", invalid_schedule: "Escolha um horário válido entre 15 minutos e 7 dias a partir de agora.",
+  scheduling_disabled: "Esta loja recebe somente pedidos para agora. Confira os dados e confirme novamente.",
   pickup_disabled: "Retirada não está disponível nesta loja.", delivery_disabled: "Entrega não está disponível nesta loja.",
   delivery_not_selected: "Escolha entrega antes de informar o endereço.", delivery_minimum: "O pedido ainda não atingiu o mínimo exigido para este bairro.",
   neighborhood_not_served: "Selecione um bairro atendido pela loja.", payment_unavailable: "A forma de pagamento selecionada não está disponível.",
-  invalid_change: "O valor informado para troco precisa ser igual ou maior que o total.", pix_email_required: "Informe seu e-mail em Seus dados para gerar o Pix online.",
+  invalid_change: "O valor informado para troco precisa ser igual ou maior que o total.", pix_email_required: "Informe seu e-mail em Pagamento para gerar o Pix online.", invalid_payment_email: "Informe um e-mail válido para o Pix.",
   checkout_not_ready: "Não foi possível confirmar o pedido. Confira o motivo abaixo e faça o ajuste necessário.", benefit_invalid: "Não foi possível aplicar esses benefícios. Confira o cupom e tente novamente.",
   benefit_unavailable: "Benefícios não estão disponíveis nesta loja.", saved_address_invalid: "Este endereço salvo não está mais disponível.",
   recognition_required: "Por segurança, informe o endereço novamente neste dispositivo.", identity_required: "Confirme seu nome e WhatsApp antes de reutilizar um endereço.",
+  total_updated: "O total foi atualizado. Seu pedido ainda não foi enviado. Confira os valores e toque em Confirmar pedido para concluir.",
 };
 
-type CheckoutStageId = "fulfillment" | "identity" | "address" | "payment" | "review";
-const errorStage: Partial<Record<string, CheckoutStageId>> = {
-  invalid_fulfillment: "fulfillment", pickup_disabled: "fulfillment", delivery_disabled: "fulfillment", invalid_phone: "identity", invalid_identity: "identity",
-  pix_email_required: "identity", invalid_address: "address", delivery_not_selected: "address", delivery_minimum: "address", neighborhood_not_served: "address",
-  saved_address_invalid: "address", recognition_required: "address", identity_required: "address", invalid_payment: "payment", payment_unavailable: "payment",
-  invalid_change: "payment", invalid_schedule: "review", checkout_not_ready: "review", benefit_invalid: "review", benefit_unavailable: "review",
-};
-
-function stageHref(slug: string, stage: CheckoutStageId) { return `/m/${slug}/checkout?etapa=${stage}`; }
-
-export default async function CheckoutPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ erro?: string; etapa?: string }> }) {
+export default async function CheckoutPage({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams: Promise<{ erro?: string }> }) {
   const { slug } = await params;
   const query = await searchParams;
   const cookieStore = await cookies();
@@ -68,42 +50,39 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
   if (!token) redirect(`/m/${slug}/carrinho`);
 
   const recognitionToken = cookieStore.get(customerRecognitionCookieName(slug))?.value ?? null;
-  const data = await CheckoutService.load(slug, token, recognitionToken);
+  let data;
+  try {
+    data = await CheckoutService.load(slug, token, recognitionToken);
+  } catch (error) {
+    if (error instanceof CheckoutError && error.code === "cart_empty") {
+      const existing = await OrderService.recoverFromCheckout(slug, token);
+      if (existing) return (
+        <main className={styles.root}>
+          <section className={styles.block} aria-labelledby="pedido-recuperado">
+            <h1 id="pedido-recuperado">Pedido #{existing.display_number} recebido</h1>
+            <p>Seu pedido já foi registrado. Não é necessário enviar novamente.</p>
+            <form action={recoverCheckoutOrderAction}>
+              <input type="hidden" name="storeSlug" value={slug} />
+              <button type="submit" className={styles.confirmButton}>Abrir acompanhamento</button>
+            </form>
+          </section>
+        </main>
+      );
+    }
+    throw error;
+  }
   const benefits = data.growthEnabled ? await GrowthService.loadCheckoutBenefits(slug, token) : null;
   const { cart, session, menu, recognizedCustomer, deliveryNeighborhoods, growthEnabled } = data;
   const reviewAfterFailure = query.erro === "checkout_not_ready" ? await CheckoutService.review(slug, token) : null;
   const enabledMethods = data.paymentMethods.filter((item) => item.enabled);
   const selectedPayment = session?.payment_method ?? null;
   const selectedPaymentValue = selectedPayment === "custom" && session?.custom_payment_method_id ? `custom:${session.custom_payment_method_id}` : selectedPayment;
-  const selectedPaymentLabel = selectedPayment === "custom" && session?.custom_payment_method_name
-    ? session.custom_payment_method_name
-    : selectedPayment ? paymentMethodLabels[selectedPayment as keyof typeof paymentMethodLabels] : null;
   const totalDiscount = Number(cart.discount_cents);
-  const identityComplete = Boolean(session?.customer_name && session?.customer_phone_normalized);
-  const fulfillmentComplete = Boolean(session?.fulfillment_type);
   const deliverySelected = session?.fulfillment_type === "delivery";
-  const addressComplete = !deliverySelected || session?.delivery_quote_status === "valid";
-  const paymentComplete = Boolean(selectedPayment);
   const recognizedForSession = Boolean(recognizedCustomer && session?.customer_id && session.customer_id === recognizedCustomer.customerId);
   const identityName = session?.customer_name ?? recognizedCustomer?.customer.name ?? "";
   const identityPhone = session?.customer_phone ?? recognizedCustomer?.customer.phone ?? "";
   const identityEmail = session?.customer_email ?? recognizedCustomer?.customer.email ?? "";
-  const stageOrder: CheckoutStageId[] = deliverySelected ? ["fulfillment", "identity", "address", "payment", "review"] : ["fulfillment", "identity", "payment", "review"];
-  const firstIncomplete: CheckoutStageId = !fulfillmentComplete ? "fulfillment" : !identityComplete ? "identity" : deliverySelected && !addressComplete ? "address" : !paymentComplete ? "payment" : "review";
-  const requestedStage = stageOrder.includes(query.etapa as CheckoutStageId) ? query.etapa as CheckoutStageId : null;
-  const requestedAllowed = requestedStage === "fulfillment" || (requestedStage === "identity" && fulfillmentComplete)
-    || (requestedStage === "address" && deliverySelected && fulfillmentComplete && identityComplete)
-    || (requestedStage === "payment" && fulfillmentComplete && identityComplete && addressComplete) || (requestedStage === "review" && paymentComplete);
-  const stageFromError = query.erro ? errorStage[query.erro] ?? null : null;
-  const validErrorStage: CheckoutStageId | null = stageFromError && stageOrder.includes(stageFromError) && (stageFromError !== "address" || deliverySelected) ? stageFromError : null;
-  const activeStage: CheckoutStageId = validErrorStage ?? (requestedStage && requestedAllowed ? requestedStage : firstIncomplete);
-  const activeIndex = stageOrder.indexOf(activeStage);
-  const totalSteps = stageOrder.length;
-  const progress = Math.round(((activeIndex + 1) / totalSteps) * 100);
-  const backHref = activeStage === "fulfillment" ? `/m/${slug}/carrinho` : activeStage === "identity" ? stageHref(slug, "fulfillment")
-    : activeStage === "address" ? stageHref(slug, "identity") : activeStage === "payment" ? stageHref(slug, deliverySelected ? "address" : "identity") : stageHref(slug, "payment");
-  const backLabel = activeStage === "fulfillment" ? "Carrinho" : "Voltar";
-  const paymentSummary = selectedPaymentLabel ?? "Escolha a forma de pagamento";
   const storeTimeZone = menu.store.timezone || "America/Sao_Paulo";
   const scheduledFor = session?.scheduled_for ?? null;
   const scheduledLocalValue = dateTimeLocalValue(scheduledFor, storeTimeZone);
@@ -123,181 +102,137 @@ export default async function CheckoutPage({ params, searchParams }: { params: P
       ? reviewBlockerMessage
       : query.erro ? errorMessages[query.erro] ?? "Não foi possível continuar. Confira os dados e tente novamente." : null;
 
+  // Expresso (protótipo opção 3): itens, recebimento, dados, endereço, pagamento, horário e cupom
+  // numa tela só, num único formulário, com um botão de confirmar.
+  const recognizedAddresses = recognizedForSession && recognizedCustomer ? recognizedCustomer.addresses : [];
+  const savedAddresses = recognizedAddresses.map((address, index) => ({
+    index,
+    label: address.isDefault ? "Endereço principal" : address.label,
+    line: `${address.street}, ${address.number}${address.complement ? ` · ${address.complement}` : ""} · ${address.district} · ${address.city}/${address.state}`,
+  }));
+  const deliveryAllowed = Boolean(menu.settings.allow_delivery && menu.delivery.enabled);
+  const attemptedMethod = query.erro === "pix_email_required" || query.erro === "invalid_payment_email"
+    ? "pix" : query.erro === "invalid_change" ? "cash" : null;
+  const paymentDefault = attemptedMethod && enabledMethods.some((item) => item.method === attemptedMethod)
+    ? attemptedMethod : selectedPaymentValue;
+  const couponDraft = query.erro === "benefit_invalid" ? cookieStore.get(`pedeaqui_coupon_draft_${slug}`)?.value ?? benefits?.current.couponCode ?? "" : benefits?.current.couponCode ?? "";
+  const closedMessage = menu.operational.canOrder ? null : "A loja não está recebendo pedidos agora. Você pode montar o pedido e confirmar quando ela abrir.";
+
+  // Erros que pertencem a um bloco aparecem dentro dele (como no protótipo); os demais, no topo.
+  const errorBlock: Partial<Record<string, ExpressBlock>> = {
+    invalid_fulfillment: "receber", pickup_disabled: "receber", delivery_disabled: "receber",
+    invalid_phone: "dados", invalid_identity: "dados",
+    invalid_address: "endereco", delivery_not_selected: "endereco", delivery_minimum: "endereco", neighborhood_not_served: "endereco",
+    saved_address_invalid: "endereco", recognition_required: "endereco", identity_required: "endereco",
+    invalid_payment: "pagamento", payment_unavailable: "pagamento", invalid_change: "pagamento", pix_email_required: "pagamento", invalid_payment_email: "pagamento",
+    invalid_schedule: "quando", benefit_invalid: "cupom", benefit_unavailable: "cupom", total_updated: "resumo",
+  };
+  const blockForError = query.erro ? errorBlock[query.erro] ?? null : null;
+  const errorField: Partial<Record<string, "phone" | "localDateTime" | "email" | "changeFor">> = {
+    invalid_phone: "phone",
+    invalid_schedule: "localDateTime",
+    pix_email_required: "email",
+    invalid_payment_email: "email",
+    invalid_change: "changeFor",
+  };
+  const formError = blockForError && displayErrorMessage
+    ? { block: blockForError, message: displayErrorMessage, field: query.erro ? errorField[query.erro] : undefined }
+    : null;
+  const topError = formError ? null : displayErrorMessage;
+  const returningName = recognizedCustomer?.customer.name ? recognizedCustomer.customer.name.trim().split(/\s+/)[0] ?? null : null;
+
   return (
     <main className={styles.root}>
-      <div className={styles.appShell}>
+      <div className={`${styles.appShell} ${styles.expressShell}`}>
         <header className={styles.topbar}>
-          <Link href={backHref} className={styles.back} aria-label={`${backLabel} no checkout`}>← {backLabel}</Link>
-          <div className={styles.topTitle}><PedeAquiLogo size="xs" decorative /><span>{menu.store.name}</span></div>
-          <span className={styles.stepCounter}>{activeIndex + 1}/{totalSteps}</span>
+          <Link href={`/m/${slug}`} className={styles.iconButton} aria-label="Voltar ao cardápio">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M15 5l-7 7 7 7" /></svg>
+          </Link>
+          <h1 className={styles.topHeading}>Seu pedido</h1>
         </header>
-        <div className={styles.progressTrack} aria-label={`${progress}% do checkout concluído`}><div className={styles.progressFill} style={{ width: `${progress}%` }} /></div>
 
         <div className={styles.stageViewport}>
-          {displayErrorMessage ? <div role="alert" aria-live="assertive" data-error-stage={activeStage} className={styles.alert}>{displayErrorMessage}</div> : null}
+          <StoreOrderStatus operational={menu.operational} />
+          {topError ? <ScrollToActiveStage targetId="checkout-alerta" /> : null}
+          {topError ? <div id="checkout-alerta" role="alert" aria-live="assertive" className={styles.alert}>{topError}</div> : null}
+          {recognizedCustomer && !recognizedForSession && deliverySelected ? <div className={styles.deliveryError}>Por segurança, confirme o endereço novamente para este WhatsApp.</div> : null}
 
-          {activeStage === "fulfillment" ? (
-            <CheckoutStage number="1" title="Como vai receber?" eyebrow="Recebimento" description="Escolha a opção que faz sentido para este pedido.">
-              <form action={saveCheckoutFulfillmentAction} className={styles.receiveGrid}>
-                <input type="hidden" name="storeSlug" value={slug} />
-                {menu.settings.allow_delivery && menu.delivery.enabled ? <button type="submit" name="fulfillmentType" value="delivery" className={`${styles.receiveChoice} ${deliverySelected ? styles.choiceSelected : ""}`}><span className={styles.choiceIcon}>🛵</span><strong>Entrega</strong><span className={styles.choiceDetail}>Receba em casa</span><span className={styles.choiceMeta}>{menu.delivery.estimated_min_minutes}–{menu.delivery.estimated_max_minutes} min</span></button> : null}
-                {menu.settings.allow_pickup ? <button type="submit" name="fulfillmentType" value="pickup" className={`${styles.receiveChoice} ${session?.fulfillment_type === "pickup" ? styles.choiceSelected : ""}`}><span className={styles.choiceIcon}>🛍️</span><strong>Retirada</strong><span className={styles.choiceDetail}>Busque no estabelecimento</span><span className={styles.choiceMeta}>Sem taxa de entrega</span></button> : null}
-              </form>
-            </CheckoutStage>
-          ) : null}
-
-          {activeStage === "identity" ? (
-            <CheckoutStage number="2" title="Seus dados" eyebrow="Identificação" description="Só precisamos do essencial para identificar e acompanhar seu pedido.">
-              {recognizedCustomer && !identityComplete ? <div className={styles.returningHint}>Que bom ter você de volta. Confira seus dados para continuar com segurança.</div> : null}
-              <form action={saveCheckoutIdentityAction} className={styles.form}>
-                <input type="hidden" name="storeSlug" value={slug} />
-                <Field label="WhatsApp" name="phone" type="tel" inputMode="tel" autoComplete="tel" defaultValue={identityPhone ?? ""} placeholder="(19) 99999-9999" required />
-                <Field label="Nome" name="name" autoComplete="name" defaultValue={identityName} required />
-                <details className={styles.inlineOptional} open={Boolean(identityEmail) || query.erro === "pix_email_required"}><summary>E-mail {query.erro === "pix_email_required" ? "· necessário para o Pix selecionado" : "· opcional"}</summary><div className={styles.inlineOptionalBody}><Field label="E-mail" name="email" type="email" autoComplete="email" defaultValue={identityEmail ?? ""} required={query.erro === "pix_email_required"} /></div></details>
-                <ActionButton>Continuar</ActionButton>
-              </form>
-            </CheckoutStage>
-          ) : null}
-
-          {activeStage === "address" && fulfillmentComplete && identityComplete && deliverySelected ? (
-            <CheckoutStage number="3" title="Onde entregar?" eyebrow="Entrega" description="Informe um endereço atendido pela loja. A taxa e a previsão continuam sendo validadas no servidor.">
-              {recognizedForSession && recognizedCustomer && recognizedCustomer.addresses.length > 0 ? (
-                <div className={styles.savedAddressBlock}>
-                  <p className={styles.sectionLabel}>Você pode reutilizar um endereço salvo</p>
-                  <div className={styles.choices}>{recognizedCustomer.addresses.map((address, index) => (
-                    <form action={useSavedCheckoutAddressAction} key={`${address.postalCode}-${address.street}-${address.number}-${index}`}>
-                      <input type="hidden" name="storeSlug" value={slug} /><input type="hidden" name="addressIndex" value={index} />
-                      <button type="submit" className={styles.choice}><strong>{address.isDefault ? "📍 Endereço principal" : `📍 ${address.label}`}</strong><span className={styles.choiceDetail}>{address.street}, {address.number}{address.complement ? ` · ${address.complement}` : ""}<br />{address.district} · {address.city}/{address.state}</span><span className={styles.choiceMeta}>Usar este endereço →</span></button>
-                    </form>
-                  ))}</div>
-                  <div className={styles.orDivider}><span>Ou informe outro endereço</span></div>
-                </div>
-              ) : recognizedCustomer && !recognizedForSession ? <div className={styles.deliveryError}>Por segurança, confirme o endereço novamente para este WhatsApp.</div> : null}
-
-              <form action={saveCheckoutAddressAction} className={styles.form}>
-                <input type="hidden" name="storeSlug" value={slug} />
-                {useRegisteredNeighborhoods ? <NeighborhoodSelect neighborhoods={deliveryNeighborhoods} defaultNeighborhoodId={selectedNeighborhoodId} inputClassName={styles.input} fieldClassName={styles.field} choicesClassName={styles.choices} choiceClassName={styles.choice} selectedClassName={styles.choiceSelected} detailClassName={styles.choiceDetail} secondaryButtonClassName={styles.neighborhoodChange} /> : (
-                  <div className={styles.grid2}><Field label="Bairro" name="district" autoComplete="address-level3" defaultValue={session?.address_district ?? ""} required /><Field label="Cidade" name="city" autoComplete="address-level2" defaultValue={session?.address_city ?? menu.store.city ?? ""} required /><Field label="UF" name="state" autoComplete="address-level1" defaultValue={session?.address_state ?? menu.store.state ?? ""} maxLength={2} required /></div>
-                )}
-                <div className={styles.addressRow}><Field label="Rua" name="street" autoComplete="street-address" defaultValue={session?.address_street ?? ""} required /><Field label="Número" name="number" defaultValue={session?.address_number ?? ""} required /></div>
-                <Field label="Complemento (opcional)" name="complement" defaultValue={session?.address_complement ?? ""} />
-                <Field label="Referência (opcional)" name="reference" defaultValue={session?.address_reference ?? ""} placeholder="Ex.: portão preto" />
-                <Field label="CEP (opcional)" name="postalCode" inputMode="numeric" autoComplete="postal-code" defaultValue={session?.address_postal_code ?? ""} />
-                {session?.delivery_quote_status === "valid" ? <div className={styles.deliveryOk}><strong>✓ Entregamos aí</strong><span>{money(Number(session.delivery_fee_cents))} · previsão de {session.delivery_estimated_min_minutes}–{session.delivery_estimated_max_minutes} min</span></div> : null}
-                {session?.delivery_quote_status === "unserviceable" ? <div className={styles.deliveryError}>Ainda não entregamos neste endereço. Selecione outro bairro ou escolha retirada.</div> : null}
-                <ActionButton>Continuar</ActionButton>
-              </form>
-            </CheckoutStage>
-          ) : null}
-
-          {activeStage === "payment" && identityComplete && fulfillmentComplete && addressComplete ? (
-            <CheckoutStage number={deliverySelected ? "4" : "3"} title="Pagamento" eyebrow="Pagamento" description="Escolha somente entre as formas habilitadas pelo estabelecimento.">
-              <div className={styles.paymentHeader}><strong>{paymentSummary}</strong><span>O valor final continua sendo validado no servidor.</span></div>
-              <form action={saveCheckoutPaymentAction} className={styles.form}>
-                <input type="hidden" name="storeSlug" value={slug} />
-                {enabledMethods.length === 0 ? <div className={styles.deliveryError}>Este estabelecimento não tem uma forma de pagamento disponível no momento.</div> : (
-                  <PaymentMethodFields
-                    methods={enabledMethods.map((item) => ({
-                      value: item.method === "custom" && item.customPaymentMethodId ? `custom:${item.customPaymentMethodId}` : item.method,
-                      method: item.method,
-                      label: item.method === "custom" ? item.label ?? paymentMethodLabels.custom : paymentMethodLabels[item.method],
-                      help: paymentMethodHelp[item.method],
-                    }))}
-                    defaultValue={selectedPaymentValue}
-                    defaultChangeFor={changeForValue}
-                    choicesClassName={styles.choices}
-                    choiceClassName={styles.choice}
-                    selectedClassName={styles.choiceSelected}
-                    paymentChoiceClassName={styles.paymentChoice}
-                    detailClassName={styles.choiceDetail}
-                    inputClassName={styles.input}
-                    fieldClassName={styles.field}
-                    cashChoicesClassName={styles.cashChoices}
-                    cashChoiceClassName={styles.cashChoice}
-                    cashSelectedClassName={styles.cashChoiceSelected}
-                  />
-                )}
-                {enabledMethods.length > 0 ? <ActionButton>Continuar</ActionButton> : null}
-              </form>
-            </CheckoutStage>
-          ) : null}
-
-          {activeStage === "review" && paymentComplete ? (
-            <CheckoutStage number={deliverySelected ? "5" : "4"} title="Revisar e confirmar" eyebrow="Última etapa" description={`Confira os principais dados antes de enviar para ${menu.store.name}.`}>
-              <nav className={styles.reviewEditNav} aria-label="Alterar dados do checkout">
-                <Link href={stageHref(slug, "fulfillment")}>Alterar recebimento</Link><Link href={stageHref(slug, "identity")}>Alterar dados</Link>{deliverySelected ? <Link href={stageHref(slug, "address")}>Alterar endereço</Link> : null}<Link href={stageHref(slug, "payment")}>Alterar pagamento</Link>
-              </nav>
-
-              <Link href={`/m/${slug}`} className={styles.addMoreItems}>
-                <span>🛒 Adicionar mais itens</span>
-                <small>Voltar ao cardápio sem perder o que já está no carrinho.</small>
-              </Link>
-
-              {paymentComplete && growthEnabled && benefits ? (
-                <details className={styles.optional} open={totalDiscount > 0 || query.erro === "benefit_invalid" || query.erro === "benefit_unavailable"}>
-                  <summary>Tenho cupom, cashback ou pontos{totalDiscount > 0 ? ` · economia ${money(totalDiscount)}` : ""}</summary>
-                  <div className={styles.optionalBody}>
-                    <form action={applyCheckoutBenefitsAction} className={styles.form}>
-                      <input type="hidden" name="storeSlug" value={slug} />
-                      <div className={styles.grid2}>
-                        <Field label="Cupom" name="couponCode" defaultValue={benefits.current.couponCode ?? ""} placeholder="Ex.: VOLTA20" />
-                        <Field label={`Cashback${benefits.customerIdentified ? ` · saldo ${money(benefits.cashbackBalanceCents)}` : ""}`} name="cashbackAmount" inputMode="decimal" defaultValue={benefits.current.cashbackRedeemCents ? (benefits.current.cashbackRedeemCents / 100).toFixed(2).replace(".", ",") : ""} disabled={!benefits.cashbackEnabled || !benefits.customerIdentified} />
-                        <Field label={`Pontos${benefits.customerIdentified ? ` · saldo ${benefits.loyaltyBalancePoints}` : ""}`} name="loyaltyPoints" type="number" min={0} defaultValue={benefits.current.loyaltyRedeemPoints || ""} disabled={!benefits.loyaltyEnabled || !benefits.customerIdentified} />
-                      </div>
-                      <div className={styles.benefitActions}><ActionButton>Aplicar benefício</ActionButton>{totalDiscount > 0 ? <button formAction={clearCheckoutBenefitsAction} type="submit" className={styles.secondary}>Remover</button> : null}</div>
-                    </form>
-                    {totalDiscount > 0 ? <div className={styles.benefitSummary}><strong>Você economizou {money(totalDiscount)}</strong><span>O total abaixo já inclui o desconto oficial.</span></div> : null}
-                  </div>
-                </details>
-              ) : null}
-
-              <details className={styles.optional} open={Boolean(scheduledFor) || query.erro === "invalid_schedule"}>
-                <summary>{scheduledFor ? "Pedido agendado · alterar horário" : "Quero agendar este pedido"}</summary>
-                <div className={styles.optionalBody}>
-                  <p className={styles.optionalHint}>O horário é interpretado no fuso do estabelecimento ({storeTimeZone}).</p>
-                  <form action={saveCheckoutScheduleAction} className={styles.form}>
-                    <input type="hidden" name="storeSlug" value={slug} /><Field label="Data e hora" name="localDateTime" type="datetime-local" defaultValue={scheduledLocalValue} />
-                    <div className={styles.scheduleActions}><button type="submit" name="mode" value="asap" className={styles.secondary}>O mais rápido possível</button><button type="submit" name="mode" value="scheduled" className={styles.action}>Agendar</button></div>
-                  </form>
-                </div>
-              </details>
-
-              <section className={styles.review}>
-                <FinalOrderOptions
-                  fulfillmentType={session?.fulfillment_type}
-                  address={{ street: session?.address_street, number: session?.address_number, district: session?.address_district }}
-                  deliveryMinutes={{ min: session?.delivery_estimated_min_minutes, max: session?.delivery_estimated_max_minutes }}
-                  paymentMethod={selectedPayment}
-                  customPaymentMethodName={session?.custom_payment_method_name}
-                  cashChangeForCents={session?.cash_change_for_cents === null || session?.cash_change_for_cents === undefined ? null : Number(session.cash_change_for_cents)}
-                  scheduledFor={scheduledFor}
-                  timeZone={storeTimeZone}
-                />
-                <div className={styles.summaryRows}>
-                  <SummaryLine label="Subtotal" value={money(Number(cart.subtotal_cents))} />
-                  {totalDiscount > 0 ? <SummaryLine label="Descontos" value={`− ${money(totalDiscount)}`} /> : null}
-                  <SummaryLine label="Entrega" value={Number(cart.delivery_fee_cents) > 0 ? money(Number(cart.delivery_fee_cents)) : deliverySelected ? "Grátis" : "Retirada"} />
-                  <div className={styles.divider} /><SummaryLine label="Total" value={money(Number(cart.total_cents))} strong />
-                </div>
-                <p className={styles.serverReviewNote}>Ao confirmar, o PedeAqui revisa novamente carrinho, loja, recebimento, endereço, pagamento e totais antes de criar o pedido.</p>
-              </section>
-            </CheckoutStage>
-          ) : null}
+          <ExpressCheckoutForm
+            slug={slug}
+            canOrder={menu.operational.canOrder}
+            closedMessage={closedMessage}
+            allowDelivery={deliveryAllowed}
+            allowPickup={menu.settings.allow_pickup}
+            allowScheduling={data.allowScheduling}
+            deliveryEta={`${menu.delivery.estimated_min_minutes}–${menu.delivery.estimated_max_minutes} min`}
+            useNeighborhoods={useRegisteredNeighborhoods}
+            neighborhoods={deliveryNeighborhoods}
+            storeCity={menu.store.city ?? ""}
+            storeState={menu.store.state ?? ""}
+            returningName={returningName}
+            defaults={{
+              fulfillment: session?.fulfillment_type === "delivery" || session?.fulfillment_type === "pickup" ? session.fulfillment_type : null,
+              name: identityName,
+              phone: identityPhone ?? "",
+              email: identityEmail ?? "",
+              neighborhoodId: selectedNeighborhoodId,
+              postalCode: session?.address_postal_code ?? "",
+              street: session?.address_street ?? "",
+              number: session?.address_number ?? "",
+              complement: session?.address_complement ?? "",
+              district: session?.address_district ?? "",
+              city: session?.address_city ?? "",
+              state: session?.address_state ?? "",
+              reference: session?.address_reference ?? "",
+              paymentValue: paymentDefault,
+              changeFor: changeForValue,
+              scheduledLocal: scheduledLocalValue,
+            }}
+            items={cart.items.map((item) => ({
+              id: item.id,
+              productId: item.product_id,
+              name: item.product_name_snapshot,
+              imageUrl: item.product_image_url_snapshot || null,
+              quantity: Number(item.quantity),
+              lineTotalCents: Number(item.line_total_cents),
+              details: [
+                item.modifiers.map((option) => `${Number(option.quantity ?? 1) > 1 ? `${Number(option.quantity)}× ` : ""}${option.modifier_name_snapshot}`).join(" · "),
+                item.gas ? `${item.gas.sale_mode === "exchange" ? "Troca de vasilhame" : "Produto + vasilhame"}${item.gas.container_name_snapshot ? ` · ${item.gas.container_name_snapshot}` : ""}` : "",
+                item.note ? `Obs.: ${item.note}` : "",
+              ].filter(Boolean).join(" · "),
+              editable: item.modifiers.length > 0 || Boolean(item.gas) || Boolean(item.note),
+            }))}
+            savedAddresses={savedAddresses}
+            paymentMethods={enabledMethods.map((item) => ({
+              value: item.method === "custom" && item.customPaymentMethodId ? `custom:${item.customPaymentMethodId}` : item.method,
+              method: item.method,
+              label: item.label ?? paymentMethodLabels[item.method],
+              hostedCheckout: item.hostedCheckout,
+              help: item.help ?? paymentMethodHelp[item.method],
+            }))}
+            benefits={growthEnabled && benefits ? {
+              couponCode: couponDraft,
+              cashbackEnabled: benefits.cashbackEnabled,
+              loyaltyEnabled: benefits.loyaltyEnabled,
+              customerIdentified: benefits.customerIdentified,
+              cashbackBalanceCents: benefits.cashbackBalanceCents,
+              loyaltyBalancePoints: benefits.loyaltyBalancePoints,
+              cashbackValue: benefits.current.cashbackRedeemCents ? (benefits.current.cashbackRedeemCents / 100).toFixed(2).replace(".", ",") : "",
+              loyaltyValue: benefits.current.loyaltyRedeemPoints ? String(benefits.current.loyaltyRedeemPoints) : "",
+            } : null}
+            totals={{
+              subtotalCents,
+              discountCents: totalDiscount,
+              deliveryFeeCents: Number(cart.delivery_fee_cents ?? 0),
+              totalCents: Number(cart.total_cents),
+              quotedDelivery: deliverySelected && session?.delivery_quote_status === "valid",
+            }}
+            minimumOrderCents={minimumOrderCents}
+            minimumMissingCents={missingMinimumCents}
+            error={formError}
+          />
         </div>
-
-        <footer className={styles.footer}>
-          <div className={styles.footerTotal}><span>Total do pedido</span><strong>{money(Number(cart.total_cents))}</strong></div>
-          {activeStage === "review" && paymentComplete ? <form action={confirmCheckoutOrderAction} className={styles.stickyForm}><input type="hidden" name="storeSlug" value={slug} /><SubmitOrderButton className={styles.finalAction} label={`Confirmar pedido · ${money(Number(cart.total_cents))}`} /></form> : null}
-        </footer>
       </div>
     </main>
   );
 }
-
-function CheckoutStage({ number, title, eyebrow, description, children }: { number: string; title: string; eyebrow: string; description: string; children: ReactNode }) {
-  return <section className={styles.stage} aria-labelledby={`checkout-stage-${number}`}><header className={styles.stageHeader}><p className={styles.eyebrow}>{eyebrow}</p><h1 id={`checkout-stage-${number}`}>{title}</h1><p>{description}</p></header><div className={styles.stageBody}>{children}</div></section>;
-}
-
-function Field({ label, ...input }: InputHTMLAttributes<HTMLInputElement> & { label: string }) { return <label className={styles.field}><span>{label}</span><input {...input} className={styles.input} /></label>; }
-function ActionButton({ children }: { children: ReactNode }) { return <button type="submit" className={styles.action}>{children}</button>; }
-function SummaryLine({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) { return <div className={`${styles.summaryLine} ${strong ? styles.total : ""}`}><span>{label}</span><strong>{value}</strong></div>; }

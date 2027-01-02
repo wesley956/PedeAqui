@@ -8,7 +8,7 @@ const read = (relative: string) => fs.readFileSync(path.join(root, relative), "u
 describe("SAAS-05 tenant isolation surface contracts", () => {
   it("binds private conversation media signed URLs to the authorized organization and store", () => {
     const media = read("src/server/conversations/conversation-media-service.ts");
-    expect(media).toContain("authorize(PERMISSIONS.CONVERSATIONS_VIEW)");
+    expect(media).toContain('requireWithPermission("conversations", PERMISSIONS.CONVERSATIONS_VIEW)');
     expect(media).toContain('.eq("conversation_id", conversationId)');
     expect(media).toContain('.eq("organization_id", context.organizationId)');
     expect(media).toContain('.eq("store_id", context.storeId)');
