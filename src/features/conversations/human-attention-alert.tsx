@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createClient } from "@/lib/supabase/client";
-import { realtimeStoreScope } from "@/lib/supabase/realtime";
+import { realtimeStoreScope, subscribeRealtimeChannel } from "@/lib/supabase/realtime";
 import type { HumanAttentionAlertData } from "@/server/conversations/human-attention-alert-service";
 import styles from "./human-attention-alert.module.css";
 
@@ -59,15 +59,15 @@ export function HumanAttentionAlert({ storeId, alert }: { storeId: string; alert
 
     const channel = supabase
       .channel(`human-attention:${scope.storeId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: scope.filter }, refresh)
-      .subscribe((status) => {
-        if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-          reconnecting = true;
-        } else if (status === "SUBSCRIBED" && reconnecting) {
-          reconnecting = false;
-          refresh();
-        }
-      });
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: scope.filter }, refresh);
+    subscribeRealtimeChannel(channel, (status) => {
+      if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        reconnecting = true;
+      } else if (status === "SUBSCRIBED" && reconnecting) {
+        reconnecting = false;
+        refresh();
+      }
+    });
 
     const onVisible = () => {
       if (document.visibilityState === "visible") refresh();

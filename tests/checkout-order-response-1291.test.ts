@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   create: vi.fn(), recover: vi.fn(), capture: vi.fn(), recognition: vi.fn(),
   setCookie: vi.fn(), after: vi.fn<(task: () => Promise<void>) => void>(),
-  notificationWorker: vi.fn(), pix: vi.fn(), warn: vi.fn(),
+  notificationWorker: vi.fn(), pix: vi.fn(), warn: vi.fn(), captureExperience: vi.fn(),
 }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "opaque-cart-token" }), set: mocks.setCookie }) }));
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(`redirect:${url}`); } }));
@@ -15,6 +15,9 @@ vi.mock("@/server/conversations/order-notification-worker", () => ({ runOrderWha
 vi.mock("@/server/payments/order-pix-dispatch", () => ({ scheduleOrderPixCharge: mocks.pix }));
 vi.mock("@/server/customers/recognition-service", () => ({ CustomerRecognitionService: { issueFromOrder: mocks.recognition } }));
 vi.mock("@/server/observability/logger", () => ({ logger: { warn: mocks.warn } }));
+vi.mock("@/server/product-experience/product-experience-service", () => ({
+  ProductExperienceService: { capture: mocks.captureExperience },
+}));
 import { createOrderFromCheckoutAction, recoverCheckoutOrderAction } from "@/features/orders/actions";
 import { readRecentOrders, recentOrdersCookieName } from "@/server/orders/recent-order-token";
 
@@ -50,6 +53,25 @@ describe("successful order response is independent of notification transport (#1
     });
     await expect(recoverCheckoutOrderAction(form())).rejects.toThrow(`redirect:/m/loja-teste/pedido/${result.order_id}`);
     expect(mocks.create).toHaveBeenCalledTimes(1);
+  });
+  it("schedules a sanitized checkout failure for the store verified by OrderService", async () => {
+    const scope = { organizationId: "verified-org", storeId: "verified-store" };
+    mocks.create.mockImplementationOnce(async (_slug, _token, _channel, onConfirmationFailure) => {
+      onConfirmationFailure(scope);
+      throw new Error("private database error");
+    });
+    await expect(createOrderFromCheckoutAction(form())).rejects.toThrow("private database error");
+    expect(mocks.captureExperience).not.toHaveBeenCalled();
+    expect(mocks.after).toHaveBeenCalledTimes(1);
+    const task = mocks.after.mock.calls[0]?.[0];
+    expect(task).toBeDefined();
+    await task?.();
+    expect(mocks.captureExperience).toHaveBeenCalledExactlyOnceWith({ ...scope, userId: null }, {
+      eventName: "px.checkout.step",
+      outcome: "failure",
+      source: "server",
+      metadata: { step: "confirmation", action: "submit" },
+    });
   });
   it("recovers an existing order using the opaque cart credential without creating another", async () => {
     await expect(recoverCheckoutOrderAction(form())).rejects.toThrow(`redirect:/m/loja-teste/pedido/${result.order_id}`);

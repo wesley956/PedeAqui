@@ -40,7 +40,7 @@ export class OperationalHealthService {
     const now = Date.now();
     const since24h = new Date(now - 24 * 60 * 60_000).toISOString();
     const telemetrySince = new Date(now - OPERATIONAL_HEALTH_THRESHOLDS.telemetryWindowMs).toISOString();
-    const [agents, printers, jobs, paymentConfigs, charges, orders, deliveries, experienceEvents] = await Promise.all([
+    const [agents, printers, jobs, paymentConfigs, charges, orders, deliveries, realtimeEvents, checkoutEvents] = await Promise.all([
       admin.from("print_agents").select("id,status,last_seen_at,last_error").eq("organization_id", context.organizationId).eq("store_id", context.storeId).eq("active", true),
       admin.from("printers").select("id,status,last_seen_at,last_error").eq("organization_id", context.organizationId).eq("store_id", context.storeId).eq("active", true),
       admin.from("print_jobs").select("id,order_id,status,attempts,max_attempts,last_error,created_at,updated_at").eq("organization_id", context.organizationId).eq("store_id", context.storeId).in("status", ["pending", "processing", "failed"]).order("created_at").limit(20),
@@ -48,9 +48,10 @@ export class OperationalHealthService {
       admin.from("order_payment_provider_charges").select("id,order_id,status,last_error_code,created_at,updated_at,expires_at").eq("organization_id", context.organizationId).eq("store_id", context.storeId).in("status", ["creating", "pending", "failed"]).gte("created_at", since24h).order("created_at", { ascending: false }).limit(20),
       admin.from("orders").select("id,order_status,created_at,updated_at,scheduled_for").eq("organization_id", context.organizationId).eq("store_id", context.storeId).in("order_status", ["pending_confirmation", "confirmed"]).order("created_at").limit(50),
       admin.from("deliveries").select("id,order_id,promised_by_at,out_for_delivery_at,delivered_at,canceled_at,updated_at").eq("organization_id", context.organizationId).eq("store_id", context.storeId).not("out_for_delivery_at", "is", null).order("updated_at", { ascending: false }).limit(50),
-      admin.from("product_experience_events").select("event_name,outcome,occurred_at,metadata").eq("organization_id", context.organizationId).eq("store_id", context.storeId).in("event_name", ["px.realtime.connection", "px.checkout.step"]).gte("occurred_at", telemetrySince).order("occurred_at", { ascending: false }).limit(100),
+      admin.from("product_experience_events").select("event_name,outcome,occurred_at,metadata").eq("organization_id", context.organizationId).eq("store_id", context.storeId).eq("event_name", "px.realtime.connection").gte("occurred_at", telemetrySince).order("occurred_at", { ascending: false }).limit(100),
+      admin.from("product_experience_events").select("event_name,outcome,occurred_at").eq("organization_id", context.organizationId).eq("store_id", context.storeId).eq("event_name", "px.checkout.step").eq("source", "server").eq("outcome", "failure").gte("occurred_at", telemetrySince).order("occurred_at", { ascending: false }).limit(100),
     ]);
-    for (const result of [agents, printers, jobs, paymentConfigs, charges, orders, deliveries, experienceEvents]) if (result.error) throw result.error;
+    for (const result of [agents, printers, jobs, paymentConfigs, charges, orders, deliveries, realtimeEvents, checkoutEvents]) if (result.error) throw result.error;
 
     const printingConfigured = (agents.data?.length ?? 0) > 0 || (printers.data?.length ?? 0) > 0;
     const issues: OperationalHealthIssue[] = [];
@@ -119,7 +120,7 @@ export class OperationalHealthService {
       });
     }
 
-    const telemetry = (experienceEvents.data ?? []).map((event) => ({
+    const telemetry = (realtimeEvents.data ?? []).map((event) => ({
       event_name: event.event_name,
       outcome: event.outcome,
       occurred_at: event.occurred_at,
@@ -130,7 +131,7 @@ export class OperationalHealthService {
       cause: "Uma tela da unidade registrou uma falha recente de conexão sem registrar recuperação.", impact: "Mudanças podem aparecer com atraso, embora a reconciliação periódica continue ativa.",
       action: "Confira a internet e aguarde a reconexão automática; não repita ações já confirmadas.",
     });
-    const checkoutFailures = checkoutFailureBurst(telemetry);
+    const checkoutFailures = checkoutFailureBurst(checkoutEvents.data ?? []);
     if (checkoutFailures >= OPERATIONAL_HEALTH_THRESHOLDS.checkoutFailureThreshold) issues.push({
       id: "checkout-failure-burst", area: "checkout", origin: "app", severity: "P1", title: "Falhas repetidas no checkout",
       cause: `${checkoutFailures} falhas de checkout foram registradas nos últimos 10 minutos.`, impact: "Clientes podem estar encontrando dificuldade para concluir novos pedidos.",

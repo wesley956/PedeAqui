@@ -71,7 +71,8 @@ describe("modular experience [357-361]", () => {
     expect(page).toContain("Nada é cobrado ou liberado sem aprovação");
     expect(actions).toContain('admin.from("subscription_change_requests").insert');
     expect(actions).toContain('status: "draft"');
-    expect(actions).toContain("proposed_total_price_cents");
+    expect(actions).toContain("proposed_addons_price_cents: currentAddons + price");
+    expect(actions).not.toContain("proposed_total_price_cents:");
     expect(actions).toContain("O histórico continuará salvo.");
   });
 

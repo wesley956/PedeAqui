@@ -38,11 +38,6 @@ export default async function DashboardPage() {
   const moduleVisible = (key: string) => access.items.some((item) => item.key === key);
   const itemFor = (key: string) => access.items.find((item) => item.key === key);
 
-  const totalOrdersToday = snapshot.sales_count + snapshot.open_orders;
-  const attentionCount = operations.cancellationsToday
-    + (moduleVisible("deliveries") ? operations.lateDeliveries : 0)
-    + (moduleVisible("inventory") ? operations.criticalStockCount : 0);
-
   const setupChecks = [
     { label: "Dados da loja", done: readiness.storeProfileComplete, href: "/configuracoes/loja" },
     { label: "Cardápio", done: readiness.productCount > 0, href: "/cardapio/produtos" },
@@ -53,6 +48,11 @@ export default async function DashboardPage() {
   const readyCount = setupChecks.filter((step) => step.done).length;
   const readinessPercent = setupChecks.length === 0 ? 100 : Math.round((readyCount / setupChecks.length) * 100);
   const pendingSetup = setupChecks.filter((step) => !step.done);
+  const ordersNeedAttention = moduleVisible("orders") && snapshot.open_orders > 0;
+  const deliveriesNeedAttention = moduleVisible("deliveries") && operations.lateDeliveries > 0;
+  const stockNeedsAttention = moduleVisible("inventory") && operations.criticalStockCount > 0;
+  const setupActions = pendingSetup.slice(0, 2);
+  const attentionCount = [ordersNeedAttention, deliveriesNeedAttention, stockNeedsAttention].filter(Boolean).length + setupActions.length;
 
   const actions = ["orders", "catalog", "pdv", "deliveries", "settings"]
     .map((key) => ({ item: itemFor(key), meta: actionMeta[key] }))
@@ -76,24 +76,24 @@ export default async function DashboardPage() {
     <SectionTitle title="Hoje" description="Somente os números que ajudam a decidir o que fazer agora." />
     <div className={styles.metrics} aria-label="Indicadores principais de hoje">
       <Metric label="Vendas" value={formatCents(snapshot.sales_cents)} footer={salesDelta.text} tone={salesDelta.tone} />
-      <Metric label="Pedidos" value={String(totalOrdersToday)} footer={`${snapshot.open_orders} em andamento`} tone={snapshot.open_orders > 0 ? "attention" : "neutral"} />
+      <Metric label="Pedidos concluídos" value={String(snapshot.sales_count)} footer={`${snapshot.open_orders} em andamento agora`} tone="neutral" />
       <Metric label="Ticket médio" value={formatCents(snapshot.average_ticket_cents)} footer="Pedidos concluídos de hoje" tone="neutral" />
-      <Metric label="Precisa de atenção" value={String(attentionCount)} footer={attentionCount > 0 ? "Pendências para revisar" : "Nada urgente agora"} tone={attentionCount > 0 ? "attention" : "positive"} />
+      <Metric label="Ações sugeridas" value={String(attentionCount)} footer={attentionCount > 0 ? "Veja as ações abaixo" : "Nenhuma pendência agora"} tone={attentionCount > 0 ? "attention" : "positive"} />
     </div>
 
     <SectionTitle title="O que você quer fazer?" description="As ações mais usadas sempre à mão." />
     <div className={styles.actionsGrid}>
-      {actions.map(({ item, meta }, index) => <HomeAction key={item.key} href={item.href} icon={meta.icon} title={meta.title} note={meta.note} primary={index === 0} />)}
-      <HomeAction href="/mais-ferramentas" icon="more" title="Mais ferramentas" note="Estoque, financeiro, clientes e outras áreas" />
+      {actions.map(({ item, meta }) => <HomeAction key={item.key} href={item.href} icon={meta.icon} title={meta.title} note={meta.note} />)}
+      <HomeAction href="/mais-ferramentas" icon="more" title="Mais ferramentas" note="Acesse as áreas disponíveis para você" />
     </div>
 
     <SectionTitle title="Precisa de atenção" description="Só mostramos aqui o que pode exigir uma ação." />
-    <section className={styles.attentionPanel}>
-      {snapshot.open_orders > 0 ? <AttentionRow href="/pedidos" title={`${snapshot.open_orders} pedido(s) em andamento`} description="Abra a fila para acompanhar as próximas ações." action="Ver pedidos" /> : null}
-      {moduleVisible("deliveries") && operations.lateDeliveries > 0 ? <AttentionRow href="/entregas" title={`${operations.lateDeliveries} entrega(s) atrasada(s)`} description="O prazo prometido já venceu." action="Ver entregas" urgent /> : null}
-      {moduleVisible("inventory") && operations.criticalStockCount > 0 ? <AttentionRow href="/estoque" title={`${operations.criticalStockCount} item(ns) com estoque crítico`} description={operations.criticalStock.length > 0 ? operations.criticalStock.map((item) => item.name).join(" · ") : "Revise os saldos mínimos."} action="Ver estoque" /> : null}
-      {pendingSetup.slice(0, 2).map((step) => <AttentionRow key={step.label} href={step.href} title={`Configurar ${step.label.toLowerCase()}`} description="Essa etapa ainda não está pronta." action="Configurar" />)}
-      {snapshot.open_orders === 0 && (!moduleVisible("deliveries") || operations.lateDeliveries === 0) && (!moduleVisible("inventory") || operations.criticalStockCount === 0) && pendingSetup.length === 0 ? <div className={styles.allGood}><strong>Tudo certo por aqui ✓</strong><span>Nenhuma pendência operacional importante agora.</span></div> : null}
+    <section className={styles.attentionPanel} aria-label="Ações sugeridas">
+      {ordersNeedAttention ? <AttentionRow href="/pedidos" title={`${snapshot.open_orders} pedido(s) em andamento`} description="Abra a fila para acompanhar as próximas ações." action="Ver pedidos" /> : null}
+      {deliveriesNeedAttention ? <AttentionRow href="/entregas" title={`${operations.lateDeliveries} entrega(s) atrasada(s)`} description="O prazo prometido já venceu." action="Ver entregas" urgent /> : null}
+      {stockNeedsAttention ? <AttentionRow href="/estoque" title={`${operations.criticalStockCount} item(ns) com estoque crítico`} description={operations.criticalStock.length > 0 ? operations.criticalStock.map((item) => item.name).join(" · ") : "Revise os saldos mínimos."} action="Ver estoque" /> : null}
+      {setupActions.map((step) => <AttentionRow key={step.label} href={step.href} title={`Configurar ${step.label.toLowerCase()}`} description="Essa etapa ainda não está pronta." action="Configurar" />)}
+      {attentionCount === 0 ? <div className={styles.allGood}><strong>Tudo certo por aqui ✓</strong><span>Nenhuma pendência operacional importante agora.</span></div> : null}
     </section>
 
     {access.experienceMode === "standard" ? <>
@@ -115,8 +115,8 @@ function Metric({ label, value, footer, tone }: MetricDefinition) {
   return <article className={styles.metric} data-tone={tone}><span className={styles.metricLabel}>{label}</span><strong className={styles.metricValue}>{value}</strong><span className={styles.metricFooter}>{footer}</span></article>;
 }
 
-function HomeAction({ href, icon, title, note, primary = false }: { href: string; icon: string; title: string; note: string; primary?: boolean }) {
-  return <Link href={href} className={styles.actionCard} data-primary={primary || undefined}><span className={styles.actionIcon} aria-hidden><NavigationIcon name={icon} width={20} height={20} /></span><span><strong>{title}</strong><small>{note}</small></span><em aria-hidden>→</em></Link>;
+function HomeAction({ href, icon, title, note }: { href: string; icon: string; title: string; note: string }) {
+  return <Link href={href} className={styles.actionCard}><span className={styles.actionIcon} aria-hidden><NavigationIcon name={icon} width={20} height={20} /></span><span><strong>{title}</strong><small>{note}</small></span><em aria-hidden>→</em></Link>;
 }
 
 function AttentionRow({ href, title, description, action, urgent = false }: { href: string; title: string; description: string; action: string; urgent?: boolean }) {
